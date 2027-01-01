@@ -1,4 +1,5 @@
 import { memo, useEffect, useState } from 'react';
+import { keepUnits } from '../utils/units.js';
 
 let glossaryModulePromise = null;
 let glossaryComponent = null;
@@ -35,7 +36,7 @@ function DeferredPlainText({ text = '', nestingLevel = 0, contextMode = '' }) {
       data-nesting-level={nestingLevel}
       data-glossary-context-mode={contextMode || 'deferred'}
     >
-      {String(text || '')}
+      {keepUnits(String(text || ''))}
     </span>
   );
 }

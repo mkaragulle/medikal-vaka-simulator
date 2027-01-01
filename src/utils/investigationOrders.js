@@ -54,7 +54,6 @@ export const typeLabels = {
   ecg: 'EKG',
   echo: 'Ekokardiyografi',
   lab: 'Laboratuvar',
-  clinical: 'Klinik değerlendirme',
   physicalExam: 'Fizik muayene',
   procedure: 'İşlem',
   screening: 'Tarama',

@@ -1,6 +1,8 @@
+import { keepUnits } from '../utils/units.js';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Icon, IconBadge } from './ui.jsx';
 import GlossaryText from './GlossaryTooltip.jsx';
+import { reveal } from '../utils/reveal.js';
 import { sanitizeMeasurementText } from '../utils/clinicalFormatters.js';
 import { normalizeLabResultRow } from '../utils/clinicalValueFormatters.js';
 import {
@@ -33,20 +35,6 @@ const CATEGORY_ORDER = [
   'other',
 ];
 
-
-function getOrderValueTag(item = {}) {
-  const raw = item.testValueLabel || item.educationalValue || item.clinicalPriorityLabel || '';
-  const clean = String(raw || '').trim();
-  if (!clean) return 'İstendi';
-  return clean.length > 28 ? `${clean.slice(0, 25).trim()}…` : clean;
-}
-
-function getOrderScoreBadge(item = {}) {
-  if (!(item.testValueLabel || item.educationalValue || item.clinicalPriorityLabel)) return '';
-  const numericScore = Number(item.scoreImpact ?? item.scoreValue);
-  if (!Number.isFinite(numericScore) || numericScore <= 0) return '';
-  return `+${numericScore}`;
-}
 
 function groupOrdersByCategory(orders = []) {
   const groups = [];
@@ -472,7 +460,8 @@ const QUALITATIVE_RESULT_TYPES = new Set(['ecg', 'xray', 'ct', 'mri', 'ultrasoun
 
 
 function DenseResultText({ text = '' }) {
-  return <>{String(text || '')}</>;
+  // Türkçe yazımda ondalık ayırıcı virgüldür; binlik noktalar (15.800) korunur.
+  return <>{keepUnits(String(text || '').replace(/(?<![\d.,])(\d+)\.(\d{1,2})(?![\d.])/gu, '$1,$2'))}</>;
 }
 
 
@@ -552,161 +541,38 @@ function getResultTableVariant(rows = [], itemType = '', hardMode = false) {
   return 'four-column';
 }
 
-function ResultFindingList({ rows = [], glossaryEnabled = true, glossaryRevealMode = 'preAnswer' }) {
-  const normalizedRows = expandCompositeResultRows(rows);
+const RESULT_FLAGS = { danger: 'Normal dışı', warning: 'Sınırda' };
 
-  return (
-    <div className="qualitative-result-list inline-result-finding-list">
-      {normalizedRows.map(({ parameter, value, reference, note }, index) => {
-        const status = evaluateSemanticStatus({ parameter, value, reference, note });
-        const showReference = reference && !isGenericQualitativeReference(reference) && rowHasQuantitativeSignal({ parameter, value, reference, note });
-        const showNote = note && !isGenericResultNote(note);
-
-        return (
-          <div key={`${parameter || 'bulgu'}-${index}`} className={`qualitative-result-finding ${status.tone}`}>
-            <div className="qualitative-result-marker" aria-hidden="true" />
-            <div className="qualitative-result-copy">
-              <span className="qualitative-result-label"><DenseResultText text={String(parameter || 'Bulgular')} /></span>
-              <p><DenseResultText text={String(value || 'Objektif bulgu saptanmadı.')} /></p>
-              {showReference || showNote ? (
-                <span className="qualitative-result-meta">
-                  {showReference ? <DenseResultText text={`Beklenen: ${reference}`} /> : null}
-                  {showReference && showNote ? ' · ' : ''}
-                  {showNote ? <DenseResultText text={String(note)} /> : null}
-                </span>
-              ) : null}
-            </div>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-const MemoizedResultFindingList = memo(ResultFindingList, (prev, next) => (
-  prev.rows === next.rows
-  && prev.glossaryEnabled === next.glossaryEnabled
-  && prev.glossaryRevealMode === next.glossaryRevealMode
-));
-
-function ResultTable({ rows = [], hardMode = false, glossaryEnabled = true, itemType = '', glossaryRevealMode = 'preAnswer' }) {
+// Tek tablo biçimi: önce ham sonuç; yorum notu yalnız yanıttan sonra görünür.
+function ResultTable({ rows = [], glossaryRevealMode = 'preAnswer' }) {
   if (!rows.length) return null;
-
   const normalizedRows = expandCompositeResultRows(rows);
-
-  if (!shouldRenderParameterTable(rows, itemType)) {
-    return <MemoizedResultFindingList rows={rows} glossaryEnabled={glossaryEnabled} glossaryRevealMode={glossaryRevealMode} />;
-  }
-
-  const tableVariant = getResultTableVariant(rows, itemType, hardMode);
-
-  if (tableVariant === 'two-column') {
-    return (
-      <div className="table-wrap lab-table-wrap ordered-result-table-wrap inline-result-table-wrap compact-result-table-wrap adaptive-result-table-wrap">
-        <table className="lab-table ordered-result-table inline-result-table compact-result-table adaptive-result-table adaptive-result-table--two">
-          <thead>
-            <tr>
-              <th>Parametre</th>
-              <th>Sonuç</th>
-            </tr>
-          </thead>
-          <tbody>
-            {normalizedRows.map(({ parameter, value, reference, note }, index) => {
-              const { tone } = evaluateSemanticStatus({ parameter, value, reference, note });
-              const secondary = note && !isGenericResultNote(note) && !isDuplicateCellLine(value, note) ? note : '';
-              return (
-                <tr key={`${parameter || 'satir'}-${index}`} className={`lab-table-row ${tone}`}>
-                  <td>
-                    <div className="lab-parameter-cell">
-                      <strong><DenseResultText text={String(parameter || '')} /></strong>
-                    </div>
-                  </td>
-                  <td>
-                    <span className="lab-value-text long-result-text"><DenseResultText text={String(value || '')} /></span>
-                    {secondary ? <span className="lab-cell-subnote"><DenseResultText text={String(secondary)} /></span> : null}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-    );
-  }
-
-  if (tableVariant === 'three-column') {
-    return (
-      <div className="table-wrap lab-table-wrap ordered-result-table-wrap inline-result-table-wrap adaptive-result-table-wrap">
-        <table className="lab-table ordered-result-table inline-result-table adaptive-result-table adaptive-result-table--three">
-          <thead>
-            <tr>
-              <th>Parametre</th>
-              <th>Sonuç</th>
-              <th>Referans</th>
-            </tr>
-          </thead>
-          <tbody>
-            {normalizedRows.map(({ parameter, value, reference, note }, index) => {
-              const { tone } = evaluateSemanticStatus({ parameter, value, reference, note });
-              const secondary = note && !isGenericResultNote(note) && !isDuplicateCellLine(value, note) ? note : '';
-              return (
-                <tr key={`${parameter || 'satir'}-${index}`} className={`lab-table-row ${tone}`}>
-                  <td>
-                    <div className="lab-parameter-cell">
-                      <strong><DenseResultText text={String(parameter || '')} /></strong>
-                    </div>
-                  </td>
-                  <td>
-                    <span className="lab-value-text long-result-text"><DenseResultText text={String(value || '')} /></span>
-                    {secondary ? <span className="lab-cell-subnote"><DenseResultText text={String(secondary)} /></span> : null}
-                  </td>
-                  <td><span className="lab-reference-text long-reference-text"><DenseResultText text={String(reference || '—')} /></span></td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-    );
-  }
-
+  const answered = glossaryRevealMode === 'postAnswer';
+  const hasReference = normalizedRows.some((row) => row.reference && !isGenericQualitativeReference(row.reference));
+  // Uzun cümleli sonuçlar dar sütuna sıkışmaz; satır satır, tam genişlikte yazılır.
+  const wordy = normalizedRows.some((row) => String(row.value || '').length > 30 || (hasReference && String(row.reference || '').length > 26));
   return (
-    <div className="table-wrap lab-table-wrap ordered-result-table-wrap inline-result-table-wrap adaptive-result-table-wrap">
-      <table className="lab-table ordered-result-table inline-result-table adaptive-result-table adaptive-result-table--four">
-        <thead>
-          <tr>
-            <th>Parametre</th>
-            <th>Sonuç</th>
-            <th>Referans</th>
-            <th>Durum</th>
-          </tr>
-        </thead>
-        <tbody>
-          {normalizedRows.map(({ parameter, value, reference, note }, index) => {
-            const status = evaluateSemanticStatus({ parameter, value, reference, note });
-            const tone = status.tone;
-            return (
-              <tr key={`${parameter || 'satir'}-${index}`} className={`lab-table-row ${tone}`}>
-                <td>
-                  <div className="lab-parameter-cell">
-                    <strong><DenseResultText text={String(parameter || '')} /></strong>
-                  </div>
-                </td>
-                <td>
-                  <span className="lab-value-text"><DenseResultText text={String(value || '')} /></span>
-                </td>
-                <td><span className="lab-reference-text"><DenseResultText text={String(reference || '—')} /></span></td>
-                <td>
-                  <span className={`lab-status-pill ${tone}`}>
-                    <DenseResultText text={String(status.label || '—')} />
-                  </span>
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
+    <table className="kq-table" data-wordy={wordy || undefined} role="table">
+      <thead className={hasReference ? undefined : 'kq-visually-hidden'}><tr><th scope="col">Bulgu</th><th scope="col">Sonuç</th>{hasReference ? <th scope="col">Referans</th> : null}</tr></thead>
+      <tbody>
+        {normalizedRows.map(({ parameter, value, reference, note }, index) => {
+          const { tone } = evaluateSemanticStatus({ parameter, value, reference, note });
+          const flag = rowHasQuantitativeSignal({ parameter, value, reference, note }) ? RESULT_FLAGS[tone] : '';
+          const showNote = answered && note && !/^(?:yüksek|düşük|normal|referans içinde|referans içi|referans dışı|sınırda|anormal|artmış|azalmış|pozitif|negatif)\.?$/iu.test(String(note).trim()) && !isGenericResultNote(note) && !isDuplicateCellLine(value, note);
+          return (
+            <tr role="row" key={`${parameter || 'satir'}-${index}`} data-flag={flag ? tone : undefined}>
+              <th scope="row" role="rowheader"><DenseResultText text={String(parameter || 'Bulgu')} /></th>
+              <td className="kq-result" role="cell">
+                <DenseResultText text={String(value || '—')} />
+                {flag ? <span className="kq-visually-hidden"> ({flag})</span> : null}
+                {showNote ? <small><DenseResultText text={String(note)} /></small> : null}
+              </td>
+              {hasReference ? <td className="kq-reference" role="cell"><DenseResultText text={String(reference && !isGenericQualitativeReference(reference) ? reference : '—')} /></td> : null}
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
   );
 }
 
@@ -719,36 +585,20 @@ const MemoizedResultTable = memo(ResultTable, (prev, next) => (
 ));
 
 function ResultImages({ images = [], glossaryEnabled = true, glossaryRevealMode = 'preAnswer', revealCaption = true }) {
+  const [failed, setFailed] = useState([]);
   if (!images.length) return null;
   return (
-    <div className="ordered-image-grid inline-result-image-grid">
+    <div className="kq-images">
       {images.map((image) => {
-        const captionText = revealCaption
-          ? (image.title || image.parameter || 'Tetkik görseli')
-          : (image.genericTitle || 'Tetkik görseli');
-
+        const source = image.thumbnailUrl || image.imageUrl;
+        const caption = revealCaption ? (image.title || image.parameter || 'Tetkik görseli') : (image.genericTitle || 'Tetkik görseli');
+        if (failed.includes(source)) return <p className="kq-image-missing" key={source}>Görsel yüklenemedi. Yorumu açarak bulguyu okuyabilirsin.</p>;
         return (
-          <figure key={`${image.title}-${image.imageUrl}`} className="ordered-image-card inline-result-image-card">
-            <div className="ordered-image-frame inline-result-image-frame">
-              <img
-                src={image.thumbnailUrl || image.imageUrl}
-                alt={image.alt || image.title || 'Tetkik görseli'}
-                loading="lazy"
-                decoding="async"
-                onError={(event) => {
-                  if (image.imageUrl && event.currentTarget.src !== image.imageUrl) {
-                    event.currentTarget.src = image.imageUrl;
-                  }
-                }}
-              />
-              <a href={image.imageUrl || image.thumbnailUrl} target="_blank" rel="noreferrer" aria-label="Görseli yeni sekmede aç">
-                <Icon name="Search" size={16} />
-              </a>
-            </div>
-            <figcaption>
-              <strong><GlossaryText text={captionText} enabled={glossaryEnabled && revealCaption} revealMode={glossaryRevealMode} maxTerms={5} /></strong>
-              {!revealCaption ? <span>Önce görsel bulguları kendin yorumla.</span> : null}
-            </figcaption>
+          <figure key={`${image.title}-${image.imageUrl}`}>
+            <a href={image.imageUrl || image.thumbnailUrl} target="_blank" rel="noreferrer" aria-label="Görseli büyük aç">
+              <img src={source} alt={revealCaption ? (image.alt || caption) : caption} loading="lazy" decoding="async" onError={() => setFailed((current) => [...current, source])} />
+            </a>
+            <figcaption><GlossaryText text={caption} enabled={glossaryEnabled && revealCaption} revealMode={glossaryRevealMode} maxTerms={5} /></figcaption>
           </figure>
         );
       })}
@@ -756,22 +606,11 @@ function ResultImages({ images = [], glossaryEnabled = true, glossaryRevealMode 
   );
 }
 
-function VisualHelpGate({ open, onToggle, compact = false }) {
+function VisualHelpGate({ open, onToggle }) {
   return (
-    <div className={`visual-interpretation-gate ${compact ? 'compact' : ''}`.trim()}>
-      <div className="visual-interpretation-copy">
-        <strong>Önce görseli kendin yorumla</strong>
-        <p>Önce anatomik lokalizasyonu, dağılımı, yoğunluk/sinyal değişikliğini ve vaka bulgularıyla ilişkisini değerlendir. Takıldığında Yardım Al ile bu görsele özel bilimsel yorumu açabilirsin.</p>
-      </div>
-      <button
-        type="button"
-        className={`visual-help-button ${open ? 'active' : ''}`.trim()}
-        onClick={onToggle}
-        aria-expanded={open}
-      >
-        <Icon name={open ? 'EyeOff' : 'Sparkles'} size={15} />
-        {open ? 'Yorumu Gizle' : 'Yardım Al'}
-      </button>
+    <div className="kq-gate">
+      <p>{open ? 'Yorum açık.' : 'Önce görseli kendin yorumla.'}</p>
+      <button type="button" className="btn" onClick={onToggle} aria-expanded={open}>{open ? 'Yorumu gizle' : 'Yorumu göster'}</button>
     </div>
   );
 }
@@ -853,79 +692,43 @@ function InlineOrderResult({ item, mode, hardMode = false, glossaryRevealMode = 
     setShowVisualHelp(false);
   }, [item.id]);
 
-  return (
-    <div className="inline-order-result requested-result-panel" role="region" aria-label={`${item.label} sonucu`}>
-      <div className="inline-result-block requested-result-primary">
-        <div className="inline-result-title-row">
-          <span className="inline-result-label"><Icon name={visualFirstMode ? 'Image' : 'Notes'} size={13} /> {visualFirstMode ? 'Görsel' : 'Sonuç'}</span>
-        </div>
-        {hasImages ? (
-          <>
-            <ResultImages
-              images={result.images}
-              glossaryEnabled={mode !== 'exam' && !hardMode}
-              glossaryRevealMode={glossaryRevealMode}
-              revealCaption={showVisualHelp}
-            />
-            <VisualHelpGate open={showVisualHelp} onToggle={() => setShowVisualHelp((current) => !current)} />
-          </>
-        ) : null}
-        {revealScientificInterpretation && (hasRows || shouldShowSummary) ? (
-          <div className={`visual-scientific-interpretation ${visualFirstMode ? 'revealed' : ''}`.trim()}>
-            {visualFirstMode ? <span className="visual-interpretation-heading"><Icon name="Notes" size={13} /> Bilimsel yorum</span> : null}
-            {hasRows ? <MemoizedResultTable rows={result.rows} hardMode={hardMode} glossaryEnabled={mode !== 'exam' && !hardMode} itemType={item.type} glossaryRevealMode={glossaryRevealMode} /> : null}
-            {shouldShowSummary ? (
-              <div className={`ordered-result-comment ${hasRows || hasImages ? 'after-objective-data' : 'standalone'}`}>
-                {(hasRows || hasImages) ? <span>Kısa yorum</span> : null}
-                <p className="ordered-result-summary inline-result-summary"><GlossaryText text={summaryText} enabled={mode !== 'exam' && !hardMode} revealMode={glossaryRevealMode} maxTerms={5} /></p>
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-        {!hasSummary && !hasRows && !hasImages ? (
-          <p className="ordered-result-empty inline-result-empty">Bu istemde ek objektif bulgu saptanmadı.</p>
-        ) : null}
-      </div>
+  const answered = glossaryRevealMode === 'postAnswer';
+  // Satır verisi varken yorum yanıtı ele vermesin; yanıttan sonra açılır.
+  const showComment = shouldShowSummary && !hasRows;
 
+  return (
+    <div className="kq-test-result" role="region" aria-label={`${item.label} sonucu`}>
+      {hasImages ? (
+        <>
+          <ResultImages images={result.images} glossaryEnabled={mode !== 'exam' && !hardMode} glossaryRevealMode={glossaryRevealMode} revealCaption={showVisualHelp} />
+          <VisualHelpGate open={showVisualHelp} onToggle={() => setShowVisualHelp((current) => !current)} />
+        </>
+      ) : null}
+      {revealScientificInterpretation && hasRows ? <MemoizedResultTable rows={result.rows} hardMode={hardMode} glossaryEnabled={mode !== 'exam' && !hardMode} itemType={item.type} glossaryRevealMode={glossaryRevealMode} /> : null}
+      {revealScientificInterpretation && showComment ? <p className="kq-test-comment"><GlossaryText text={summaryText} enabled={mode !== 'exam' && !hardMode} revealMode={glossaryRevealMode} maxTerms={5} /></p> : null}
+      {!hasSummary && !hasRows && !hasImages ? <p className="kq-test-comment">Bu tetkikte ek bulgu yok.</p> : null}
     </div>
   );
 }
 
 function OrderCard({ item, selected, expanded, onToggle, mode, hardMode = false, glossaryRevealMode = 'preAnswer' }) {
-  const valueTag = getOrderValueTag(item);
-  const scoreBadge = getOrderScoreBadge(item);
-  return (
-    <article className={`order-card-shell requested-test-card ${selected ? 'selected requested' : ''} ${expanded ? 'expanded' : ''}`.trim()}>
-      <button
-        type="button"
-        className={`investigation-option-card smart-order-card neutral-order-card requested-test-card-head ${selected ? 'selected' : ''}`.trim()}
-        onClick={() => onToggle(item)}
-        aria-pressed={selected}
-        aria-expanded={expanded}
-        aria-label={`${item.label} istemini ${selected ? 'aç veya kapat' : 'seç'}`}
-      >
-        <IconBadge icon={investigationIconByType[item.type] || 'Search'} tone={selected ? 'success' : 'blue'} size="sm" />
-        <span className="investigation-option-copy smart-order-copy requested-test-copy">
-          <strong>{item.title || item.label}</strong>
-        </span>
-        <span className="smart-order-actions requested-test-actions">
-          <span className={`investigation-option-state smart-order-state order-status-chip ${selected ? 'requested' : 'idle'}`}>
-            {selected ? (
-              <>
-                <Icon name="CheckCircle" size={13} />
-                <span>{valueTag}</span>
-                {scoreBadge ? <span className="order-score-mini">{scoreBadge}</span> : null}
-              </>
-            ) : 'İste'}
-          </span>
-          {selected ? (
-            <span className="order-expand-control" aria-hidden="true">
-              <Icon name={expanded ? 'ChevronUp' : 'ChevronDown'} size={16} className="order-expand-icon" />
-            </span>
-          ) : null}
-        </span>
-      </button>
+  const rootRef = useRef(null);
+  const pressedRef = useRef(false);
+  const open = Boolean(selected && expanded);
 
+  // Sonuç düğmenin altında açılır; düğme yerinde kalır, sonuç taşıyorsa görünecek kadar kaydırılır.
+  useEffect(() => {
+    if (open && pressedRef.current) reveal(rootRef.current);
+    pressedRef.current = false;
+  }, [open]);
+
+  return (
+    <article className="kq-test" ref={rootRef} data-selected={selected || undefined}>
+      <button type="button" onClick={() => { pressedRef.current = true; onToggle(item); }} aria-expanded={selected ? expanded : false}>
+        <Icon name={investigationIconByType[item.type] || 'Search'} size={19} />
+        <strong>{item.title || item.label}</strong>
+        {selected ? <Icon name={expanded ? 'ChevronUp' : 'ChevronDown'} size={18} /> : <span className="kq-test-ask">İste</span>}
+      </button>
       {selected && expanded ? <MemoizedInlineOrderResult item={item} mode={mode} hardMode={hardMode} glossaryRevealMode={glossaryRevealMode} /> : null}
     </article>
   );
@@ -949,29 +752,19 @@ const MemoizedOrderCard = memo(OrderCard, (prev, next) => (
 
 function OrderCategorySection({ group, selectedOrderSet, openResultSet, onToggleOrder, mode, hardMode = false, glossaryRevealMode = 'preAnswer' }) {
   return (
-    <section className="order-category-section smart-order-category-section" aria-labelledby={`order-category-${group.id}`}>
-      <header className="order-category-head smart-order-category-head">
-        <div>
-          <h3 id={`order-category-${group.id}`}>{group.meta.label}</h3>
-        </div>
-      </header>
-      <div className="order-category-grid smart-order-category-grid">
-        {group.items.map((item) => {
-          const selected = selectedOrderSet.has(item.id);
-          return (
-            <MemoizedOrderCard
-              key={item.id}
-              item={item}
-              selected={selected}
-              expanded={openResultSet.has(item.id)}
-              onToggle={onToggleOrder}
-              mode={mode}
-              hardMode={hardMode}
-              glossaryRevealMode={glossaryRevealMode}
-            />
-          );
-        })}
-      </div>
+    <section className="kq-test-group" aria-label={group.meta.label}>
+      {group.items.map((item) => (
+        <MemoizedOrderCard
+          key={item.id}
+          item={item}
+          selected={selectedOrderSet.has(item.id)}
+          expanded={openResultSet.has(item.id)}
+          onToggle={onToggleOrder}
+          mode={mode}
+          hardMode={hardMode}
+          glossaryRevealMode={glossaryRevealMode}
+        />
+      ))}
     </section>
   );
 }
@@ -989,12 +782,16 @@ function DiagnosticOrdersPanel({ orders, orderedInvestigationIds, onOrderInvesti
   }, [orderedInvestigationIds]);
 
   useEffect(() => {
-    setOpenResultIds([]);
+    setOpenResultIds(selectedIdsRef.current);
   }, [orderSignature]);
 
+  // Yeni istenen her tetkik açık gelir ("Hepsini iste" dahil); kapatılanlar kapalı kalır.
+  const knownIdsRef = useRef(orderedInvestigationIds);
   useEffect(() => {
-    if (!orderedInvestigationIds.length) setOpenResultIds([]);
-  }, [orderedInvestigationIds.length]);
+    const added = orderedInvestigationIds.filter((id) => !knownIdsRef.current.includes(id));
+    knownIdsRef.current = orderedInvestigationIds;
+    setOpenResultIds((current) => (orderedInvestigationIds.length ? [...new Set([...current, ...added])] : []));
+  }, [orderedInvestigationIds]);
 
   const handleToggleOrder = useCallback((item) => {
     const alreadySelected = selectedIdsRef.current.includes(item.id);
@@ -1013,7 +810,7 @@ function DiagnosticOrdersPanel({ orders, orderedInvestigationIds, onOrderInvesti
   }, [onOrderInvestigation]);
 
   return (
-    <div className="diagnostic-orders-panel smart-diagnostic-orders-panel" aria-label="İstenebilir tetkikler">
+    <div className="kq-tests" aria-label="İstenebilir tetkikler">
       {groups.map((group) => (
         <OrderCategorySection
           key={group.id}
@@ -1042,13 +839,12 @@ function InvestigationPanel({
   const orders = useMemo(() => providedOrders ?? buildInvestigationOrders(clinicalCase), [clinicalCase, providedOrders]);
 
   return (
-    <section className="card-surface investigation-order-section refined-investigation-order-section smart-investigation-order-section" aria-label="Objektif Veri / Tetkik">
-      <div className="panel-title-row compact investigation-order-head refined-investigation-order-head smart-investigation-order-head">
-        <div>
-          <h2>Objektif Veri / Tetkik</h2>
-        </div>
-        <span className="ordered-count-chip refined-count-chip smart-count-chip">{orderedInvestigationIds.length} istem seçildi</span>
-      </div>
+    <section className="kq-part" aria-label="Tetkikler">
+      <header className="kq-panel-head">
+        <h2>Tetkikler</h2>
+        {/* Son tetkik istenince düğme gizlenir ama yeri kalır; liste yukarı kaymaz. */}
+        <button type="button" className="link" style={orderedInvestigationIds.length < orders.length ? undefined : { visibility: 'hidden' }} onClick={() => orders.forEach((item) => onOrderInvestigation?.(item.id))}>Hepsini iste</button>
+      </header>
 
       <DiagnosticOrdersPanel
         orders={orders}

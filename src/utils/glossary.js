@@ -58,11 +58,19 @@ export function foldTurkishText(value = '') {
     .replace(/[\u0300-\u036f]/g, '');
 }
 
+// Sözlük kurulurken aynı kısa metinler binlerce kez sorulur; sonuç saklanır.
+const NORMALIZED_TEXT = new Map();
+
 export function normalizeGlossaryText(value = '') {
-  return foldTurkishText(value)
+  const text = String(value ?? '');
+  const known = NORMALIZED_TEXT.get(text);
+  if (known !== undefined) return known;
+  const normalized = foldTurkishText(text)
     .replace(/[^\p{L}\p{N}+/.-]+/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+  if (text.length <= 120 && NORMALIZED_TEXT.size < 60000) NORMALIZED_TEXT.set(text, normalized);
+  return normalized;
 }
 
 export const UNIT_BLACKLIST = [

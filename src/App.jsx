@@ -1,22 +1,21 @@
+import { buildAdaptiveExam } from './utils/adaptiveExam.js';
+import './styles/app.css';
 import { lazy, Suspense, startTransition, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import './index.css';
-import './styles/klinikiq-system.css';
-import './styles/klinikiq-refine.css';
-import './styles/klinikiq-dark-mode-system.css';
-import './styles/tus-button-center-hard-fix.css';
-import BranchSelector from './components/BranchSelector.jsx';
 import CaseList from './components/CaseList.jsx';
-import WrongAnswersFullPage from './components/WrongAnswersFullPage.jsx';
 import HomeCommandCenter from './components/HomeCommandCenter.jsx';
+import Sidebar from './components/Sidebar.jsx';
+import { daysUntil, loadDevicePrefs, normalizePrefs, normalizeProfile, saveDevicePrefs } from './utils/preferences.js';
+import { loadPearlState, normalizePearlState, savePearlState } from './utils/pearlCardStorage.js';
 import AuthPanel from './components/AuthPanel.jsx';
-import PremiumCursor from './components/PremiumCursor.jsx';
-import KlinikIQCustomScrollbars from './components/KlinikIQCustomScrollbars.jsx';
-import PerformanceOptimizer from './components/PerformanceOptimizer.jsx';
-import { Icon, BrandMark, ThemeToggle } from './components/ui.jsx';
+import ErrorBoundary from './components/ErrorBoundary.jsx';
+import GlossaryPopover from './components/GlossaryPopover.jsx';
+import { BranchIcon, Icon, BrandMark } from './components/ui.jsx';
 import { branches } from './data/branches.js';
 import { cases, getCaseById } from './data/cases.js';
 import { scoreAttempt, calculateAccuracy } from './utils/scoring.js';
 import { pickRandom, shuffleArray } from './utils/randomize.js';
+import { hashPassword, verifyPassword } from './utils/passwordHash.js';
+import { dueCaseIds, emptyProgress, normalizeProgress, recordAnswer } from './utils/studyProgress.js';
 import { localBackend } from './services/localBackend.js';
 import { isGoogleAuthConfigured, signInWithGoogle } from './services/googleAuth.js';
 import { generateTusQuestion, TUS_GENERATION_ERROR_MESSAGE } from './services/tusQuestionApi.js';
@@ -30,6 +29,11 @@ const loadTusPearlStudyScreen = () => import('./components/TusPearlStudyScreen.j
 const loadExamResults = () => import('./components/ExamResults.jsx');
 const loadTusQuestionGeneratorView = () => import('./components/TusQuestionGeneratorView.jsx');
 
+const StudyTools = lazy(() => import('./components/StudyTools.jsx'));
+const ToolsPage = lazy(() => import('./components/StudyTools.jsx').then((module) => ({ default: module.ToolsPage })));
+const ProfileScreen = lazy(() => import('./components/ProfileScreen.jsx'));
+const SearchPalette = lazy(() => import('./components/SearchPalette.jsx'));
+const ExamBuilderScreen = lazy(() => import('./components/ExamBuilderScreen.jsx'));
 const CasePlayer = lazy(loadCasePlayer);
 const KomiteModeWorkspace = lazy(loadKomiteModeWorkspace);
 const StudyReviewHub = lazy(loadStudyReviewHub);
@@ -39,7 +43,6 @@ const TusQuestionGeneratorView = lazy(loadTusQuestionGeneratorView);
 
 const STATS_STORAGE_KEY = 'klinikiq-session-stats-v2';
 const EXAM_HISTORY_STORAGE_KEY = 'klinikiq-exam-history-v2';
-const THEME_STORAGE_KEY = 'klinikiq-theme-v1';
 const TUS_PRACTICE_STATS_STORAGE_KEY = 'klinikiq-tus-generator-practice-stats-v1';
 const TUS_BRANCH_FILTER_STORAGE_KEY = 'klinikiq-tus-generator-branch-filter-v1';
 const TUS_DIFFICULTY_STORAGE_KEY = 'klinikiq-tus-generator-difficulty-v1';
@@ -47,6 +50,7 @@ const USERS_STORAGE_KEY = 'klinikiq-auth-users-v1';
 const CURRENT_USER_STORAGE_KEY = 'klinikiq-auth-current-user-v1';
 const PRODUCT_MODE_STORAGE_KEY = 'klinikiq-product-mode-v1';
 const SOLVED_CASES_STORAGE_KEY = 'klinikiq-solved-cases-v1';
+const ACTIVE_EXAM_STORAGE_KEY = 'klinikiq-active-exam-v1';
 const BRANCH_DIFFICULTY_OPTIONS = ['Kolay', 'Orta', 'Zor', 'Acil'];
 const STATIC_TUS_BRANCH_OPTIONS = [
   'Rastgele',
@@ -76,12 +80,11 @@ function scheduleIdleWork(callback, timeout = 1200) {
 }
 
 const DEMO_CASE_IDS = [
-  'tus-spot-forensic-stab-wound-001',
-  'cv-anterior-stemi-001',
-  'im-dka-001',
-  'neuro-mca-stroke-001',
-  'ped-intussusception-001',
-  'surg-appendicitis-001',
+  'v163-new-002-acil-elektrolit-bozuklugu',
+  'v163-new-005-ani-gelisen-norolojik-defisit',
+  'v163-new-006-sag-alt-kadran-agrisi',
+  'v164-new-011-aclik-ve-kusma-sonrasi-metabolik-bozulma',
+  'v175-new-110-aralikli-karin-agrisi-ve-kanli-diski',
 ];
 
 const DEMO_EXAM_TITLE = `${DEMO_CASE_IDS.length} vakalık ücretsiz demo blok`;
@@ -146,6 +149,9 @@ function sanitizeUser(user) {
     examHistory: Array.isArray(user.examHistory) ? user.examHistory : [],
     wrongAnswers: Array.isArray(user.wrongAnswers) ? user.wrongAnswers : [],
     solvedCaseIds: Array.isArray(user.solvedCaseIds) ? user.solvedCaseIds : [],
+    progress: normalizeProgress(user.progress),
+    profile: normalizeProfile(user.profile),
+    savedCaseIds: Array.isArray(user.savedCaseIds) ? user.savedCaseIds.filter((id) => typeof id === 'string') : [],
   };
 }
 
@@ -241,6 +247,19 @@ function uniqueById(items = []) {
   });
 }
 
+// Aynı yanıtı soran benzer vakalar bir sınavda yan yana gelmesin; havuz yetmezse sona eklenir.
+function spreadSimilarCases(items = []) {
+  const seen = new Set();
+  const repeats = [];
+  const distinct = items.filter((item) => {
+    const key = normalizeSearchText(item.diagnosis?.correct);
+    if (!seen.has(key)) { seen.add(key); return true; }
+    repeats.push(item);
+    return false;
+  });
+  return [...distinct, ...repeats];
+}
+
 function buildTimedExamPool(caseBank = [], solvedMap = {}, count = 10) {
   const eligibleCases = uniqueById((Array.isArray(caseBank) ? caseBank : []).filter(Boolean));
   const targetCount = Math.min(count, eligibleCases.length);
@@ -249,7 +268,7 @@ function buildTimedExamPool(caseBank = [], solvedMap = {}, count = 10) {
   const unsolved = eligibleCases.filter((item) => !isCaseSolved(item, solvedMap));
 
   if (unsolved.length >= targetCount) {
-    return shuffleArray(unsolved).slice(0, targetCount);
+    return spreadSimilarCases(shuffleArray(unsolved)).slice(0, targetCount);
   }
 
   const solvedOldestFirst = eligibleCases
@@ -270,6 +289,12 @@ function resolveBranchById(branchId) {
 function getUserMotionPreference() {
   if (typeof window === 'undefined' || !window.matchMedia) return false;
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+/** Uzun sınavda soru numaraları tek satırda kayar; etkin numara görünür kalır. */
+function keepInRow(button) {
+  const row = button?.parentElement;
+  if (row && row.scrollWidth > row.clientWidth) row.scrollLeft = button.offsetLeft - row.offsetLeft - row.clientWidth / 2;
 }
 
 function scrollToTopSmart({ smooth = false } = {}) {
@@ -490,25 +515,15 @@ function buildGeneratedWrongTitle(clinicalCase = {}) {
 
 
 function RouteFallback() {
-  return null;
+  return <section className="page"><p className="route-wait" role="status">Yükleniyor…</p></section>;
 }
 
-function DeferredHomeSection({
-  id,
-  className = '',
-  children,
-  minHeight = 0,
-}) {
-  return (
-    <section
-      id={id}
-      className={[className, 'deferred-home-section', 'is-ready'].filter(Boolean).join(' ')}
-      data-main-deferred-section={id || 'section'}
-      style={minHeight ? { minHeight } : undefined}
-    >
-      {children}
-    </section>
-  );
+
+function loadActiveExam(user) {
+  const saved = localBackend.read(ACTIVE_EXAM_STORAGE_KEY, null);
+  if (!user?.id || saved?.userId !== user.id || !saved.exam?.active) return null;
+  if (!saved.exam.caseIds?.length || !saved.exam.caseIds.every((caseId) => getCaseById(caseId))) return null;
+  return saved.exam;
 }
 
 function App() {
@@ -517,9 +532,15 @@ function App() {
   const [selectedCaseId, setSelectedCaseId] = useState(null);
   const [branchDifficultyFilter, setBranchDifficultyFilter] = useState('all');
   const [bottomCaseSearchQuery, setBottomCaseSearchQuery] = useState('');
-  const [mode, setMode] = useState('study');
-  const [hardMode, setHardMode] = useState(false);
-  const [theme, setTheme] = useState(() => loadStoredValue(THEME_STORAGE_KEY, 'light'));
+  const [mode, setMode] = useState(() => (loadActiveExam(currentUser) ? 'exam' : 'study'));
+  const [prefs, setPrefs] = useState(() => (currentUser?.prefs ? normalizePrefs(currentUser.prefs) : loadDevicePrefs()));
+  const [systemDark, setSystemDark] = useState(() => window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false);
+  const theme = prefs.mode === 'system' ? (systemDark ? 'dark' : 'light') : prefs.mode;
+  const hardMode = !prefs.terms;
+  const [savedCaseIds, setSavedCaseIds] = useState(() => currentUser?.savedCaseIds ?? []);
+  // Kendi verisi olan tam sayfalar: { name: 'tools' | 'profile', tab, item }
+  const [sidePage, setSidePage] = useState(null);
+  const [searchOpen, setSearchOpen] = useState(false);
   const [tutorMode, setTutorMode] = useState(true);
   const [sessionStats, setSessionStats] = useState(() => currentUser?.stats ?? loadStoredValue(STATS_STORAGE_KEY, defaultStats));
   const [examHistory, setExamHistory] = useState(() => currentUser?.examHistory ?? loadStoredValue(EXAM_HISTORY_STORAGE_KEY, []));
@@ -531,7 +552,11 @@ function App() {
   const [pearlStudyState, setPearlStudyState] = useState({ active: false, filter: 'all', branchFilter: 'all', catalogId: '' });
   const [tusBranchFilter, setTusBranchFilter] = useState(() => loadStoredValue(TUS_BRANCH_FILTER_STORAGE_KEY, 'random'));
   const [tusDifficulty, setTusDifficulty] = useState(() => loadStoredValue(TUS_DIFFICULTY_STORAGE_KEY, 'Orta'));
-  const [examState, setExamState] = useState(null);
+  const [examState, setExamState] = useState(() => loadActiveExam(currentUser));
+  const [progress, setProgress] = useState(() => currentUser?.progress ?? emptyProgress);
+  const [toolsTab, setToolsTab] = useState(null);
+  const [examBuilderOpen, setExamBuilderOpen] = useState(false);
+  const finishedExamId = useRef(null);
   const [productMode, setProductMode] = useState(() => loadStoredValue(PRODUCT_MODE_STORAGE_KEY, 'tus'));
   const [clockTick, setClockTick] = useState(Date.now());
   const [isCaseSidebarOpen, setIsCaseSidebarOpen] = useState(true);
@@ -559,7 +584,6 @@ function App() {
       loadInvestigationPanel();
       loadManagementSequencePanel();
       loadExamResults();
-      loadTusPearlStudyScreen();
     }, 900);
 
     const cancelKomiteWarmup = scheduleIdleWork(() => {
@@ -656,7 +680,6 @@ function App() {
       const nextUsers = [...users];
       nextUsers[userIndex] = nextUser;
       localBackend.writeDeferred(USERS_STORAGE_KEY, nextUsers);
-      localBackend.write(CURRENT_USER_STORAGE_KEY, nextUser.id);
       return nextUser;
     });
   };
@@ -683,6 +706,17 @@ function App() {
   }, [solvedCaseIds, currentUser?.id]);
 
   useEffect(() => {
+    if (!currentUser?.id) return;
+    persistCurrentUser({ progress });
+  }, [progress, currentUser?.id]);
+
+  // Sayfa yenilense de süren sınav kaybolmaz.
+  useEffect(() => {
+    if (currentUser?.id && examState?.active) localBackend.write(ACTIVE_EXAM_STORAGE_KEY, { userId: currentUser.id, exam: examState });
+    else localBackend.remove(ACTIVE_EXAM_STORAGE_KEY);
+  }, [examState, currentUser?.id]);
+
+  useEffect(() => {
     localBackend.writeDeferred(TUS_PRACTICE_STATS_STORAGE_KEY, tusPracticeStats);
   }, [tusPracticeStats]);
 
@@ -698,12 +732,12 @@ function App() {
     localBackend.writeDeferred(PRODUCT_MODE_STORAGE_KEY, productMode);
   }, [productMode]);
 
-  const handleRegister = ({ name, email, password, confirmPassword }) => {
+  const handleRegister = async ({ name, email, password, confirmPassword }) => {
     const normalizedEmail = normalizeEmail(email);
     const displayName = String(name || '').trim();
     if (!displayName) return { ok: false, message: 'Ad soyad alanı boş olamaz.' };
     if (!normalizedEmail || !normalizedEmail.includes('@')) return { ok: false, message: 'Geçerli bir e-posta yazmalısın.' };
-    if (String(password || '').length < 4) return { ok: false, message: 'Şifre en az 4 karakter olmalı.' };
+    if (String(password || '').length < 8) return { ok: false, message: 'Şifre en az 8 karakter olmalı.' };
     if (password !== confirmPassword) return { ok: false, message: 'Şifreler eşleşmiyor.' };
 
     const users = loadUsers();
@@ -715,7 +749,7 @@ function App() {
       id: buildUserId(normalizedEmail),
       name: displayName,
       email: normalizedEmail,
-      password,
+      passwordHash: await hashPassword(password),
       createdAt: Date.now(),
       stats: defaultStats,
       examHistory: [],
@@ -725,10 +759,13 @@ function App() {
     saveUsers([...users, newUser]);
     localBackend.write(CURRENT_USER_STORAGE_KEY, newUser.id);
     setCurrentUser(newUser);
+    setSavedCaseIds([]);
+    setSidePage(null);
     setSessionStats(newUser.stats);
     setExamHistory([]);
     setWrongAnswers([]);
     setSolvedCaseIds([]);
+    setProgress(emptyProgress);
     setTusPracticeState(defaultTusPracticeState);
     closePearlStudy();
     setWrongAnswersPageOpen(false);
@@ -739,32 +776,35 @@ function App() {
     return { ok: true, message: 'Kayıt oluşturuldu.' };
   };
 
-  const handleLogin = ({ email, password }) => {
+  const handleLogin = async ({ email, password, rememberMe = true }) => {
     const normalizedEmail = normalizeEmail(email);
-    const user = sanitizeUser(loadUsers().find((item) => normalizeEmail(item.email) === normalizedEmail));
-    if (!user || user.password !== password) {
-      return { ok: false, message: 'E-posta veya şifre hatalı.' };
+    const users = loadUsers();
+    let user = sanitizeUser(users.find((item) => normalizeEmail(item.email) === normalizedEmail));
+    const failure = { ok: false, message: 'E-posta veya şifre hatalı.' };
+    if (!user || isDemoAccount(user)) return failure;
+
+    if (user.passwordHash) {
+      if (!(await verifyPassword(password, user.passwordHash))) return failure;
+    } else {
+      // Eski hesaplarda düz metin duran şifre ilk girişte özetine çevrilir.
+      if (!user.password || user.password !== password) return failure;
+      const { password: _legacy, ...rest } = user;
+      user = { ...rest, passwordHash: await hashPassword(password) };
+      saveUsers(users.map((item) => (item.id === user.id ? user : item)));
     }
 
-    localBackend.write(CURRENT_USER_STORAGE_KEY, user.id);
-    setCurrentUser(user);
-    setSessionStats(user.stats ?? defaultStats);
-    setExamHistory(user.examHistory ?? []);
-    setWrongAnswers(user.wrongAnswers ?? []);
-    setSolvedCaseIds(user.solvedCaseIds ?? []);
-    setTusPracticeState(defaultTusPracticeState);
-    closePearlStudy();
-    setSelectedBranchId(null);
-    setSelectedCaseId(null);
-    setExamState(null);
-    setMode('study');
+    activateUserSession(user, rememberMe);
     return { ok: true, message: 'Giriş başarılı.' };
   };
 
-
-  const activateUserSession = (user) => {
-    localBackend.write(CURRENT_USER_STORAGE_KEY, user.id);
+  const activateUserSession = (user, remember = true) => {
+    if (remember) localBackend.write(CURRENT_USER_STORAGE_KEY, user.id);
+    else localBackend.remove(CURRENT_USER_STORAGE_KEY);
     setCurrentUser(user);
+    if (user.prefs) setPrefs(normalizePrefs(user.prefs));
+    setSavedCaseIds(user.savedCaseIds ?? []);
+    setSidePage(null);
+    setProgress(normalizeProgress(user.progress));
     setSessionStats(user.stats ?? defaultStats);
     setExamHistory(user.examHistory ?? []);
     setWrongAnswers(user.wrongAnswers ?? []);
@@ -827,7 +867,6 @@ function App() {
       id: baseUser?.id ?? buildUserId(demoEmail),
       name: baseUser?.name ?? 'Demo Kullanıcı',
       email: demoEmail,
-      password: baseUser?.password ?? 'demo1234',
       provider: 'demo',
       isDemo: true,
       createdAt: baseUser?.createdAt ?? Date.now(),
@@ -835,7 +874,12 @@ function App() {
       stats: defaultStats,
       examHistory: [],
       wrongAnswers: [],
+      solvedCaseIds: [],
+      savedCaseIds: [],
+      progress: emptyProgress,
+      prefs: baseUser?.prefs ?? prefs,
     });
+    delete demoUser.password;
 
     const nextUsers = existingIndex >= 0 ? [...users] : [...users, demoUser];
     if (existingIndex >= 0) nextUsers[existingIndex] = demoUser;
@@ -844,6 +888,8 @@ function App() {
     closePearlStudy();
 
     const demoPool = resolveDemoCases();
+    if (!demoPool.length) return { ok: false, message: 'Demo vakaları yüklenemedi.' };
+    setClockTick(Date.now());
     setMode('exam');
     setIsCaseSidebarOpen(true);
     setExamState({
@@ -854,18 +900,25 @@ function App() {
       answers: {},
       durationSeconds: demoPool.length * 90,
       startedAt: Date.now(),
+      instantFeedback: true,
     });
     setSelectedBranchId(null);
     setSelectedCaseId(null);
     setTusPracticeState(defaultTusPracticeState);
     scrollToTopSmart({ smooth: false });
 
-    return { ok: true, message: '5 vakalık demo başlatıldı.' };
+    return { ok: true, message: `${demoPool.length} vakalık demo başlatıldı.` };
   };
 
   const handleLogout = () => {
     localBackend.remove(CURRENT_USER_STORAGE_KEY);
+    localBackend.remove(ACTIVE_EXAM_STORAGE_KEY);
     setCurrentUser(null);
+    setSavedCaseIds([]);
+    setSidePage(null);
+    setProgress(emptyProgress);
+    setToolsTab(null);
+    setExamBuilderOpen(false);
     setSessionStats(defaultStats);
     setExamHistory([]);
     setWrongAnswers([]);
@@ -878,6 +931,63 @@ function App() {
     setMode('study');
   };
 
+  const handleSaveProfile = ({ name, profile }) => persistCurrentUser({ name, profile: normalizeProfile(profile) });
+
+  const handleChangePassword = async ({ current, next }) => {
+    if (String(next).length < 8) return { ok: false, message: 'Yeni şifre en az 8 karakter olmalı.' };
+    if (!(await verifyPassword(current, currentUser.passwordHash))) return { ok: false, message: 'Şimdiki şifre hatalı.' };
+    persistCurrentUser({ passwordHash: await hashPassword(next) });
+    return { ok: true, message: 'Şifren değişti.' };
+  };
+
+  const applyStudyData = (data) => {
+    setSessionStats({ ...defaultStats, ...(data.stats || {}) });
+    setExamHistory(data.examHistory || []);
+    setWrongAnswers(data.wrongAnswers || []);
+    setSolvedCaseIds(data.solvedCaseIds || []);
+    setSavedCaseIds(data.savedCaseIds || []);
+    setProgress(normalizeProgress(data.progress));
+  };
+
+  const handleExportBackup = () => {
+    localBackend.flushDeferredWrites();
+    const notes = Object.fromEntries(cases.map((item) => [item.id, localBackend.readNote(item.id)]).filter(([, text]) => text));
+    return JSON.stringify({
+      app: 'KlinikIQ', version: 1, savedAt: new Date().toISOString(), name: currentUser.name, profile: currentUser.profile, prefs,
+      stats: sessionStats, examHistory, wrongAnswers, solvedCaseIds, savedCaseIds, progress, notes, notebook: localBackend.read('klinikiq-notebook-v1', ''), cards: loadPearlState(),
+    });
+  };
+
+  const handleImportBackup = (raw) => {
+    let data;
+    try { data = JSON.parse(raw); } catch { data = null; }
+    if (data?.app !== 'KlinikIQ' || data.version !== 1) return { ok: false, message: 'Bu metin bir KlinikIQ yedeği değil. Yedeğin tamamını yapıştırdığından emin ol.' };
+    const clean = sanitizeUser(data);
+    applyStudyData({ ...clean, examHistory: clean.examHistory.filter((exam) => Array.isArray(exam?.review)) });
+    setPrefs(normalizePrefs(data.prefs));
+    persistCurrentUser({ profile: clean.profile, ...(typeof data.name === 'string' && data.name.trim() ? { name: data.name.trim().slice(0, 80) } : {}) });
+    Object.entries(data.notes || {}).forEach(([caseId, text]) => { if (getCaseById(caseId) && typeof text === 'string') localBackend.writeNote(caseId, text); });
+    if (typeof data.notebook === 'string') localBackend.write('klinikiq-notebook-v1', data.notebook);
+    if (data.cards) savePearlState(normalizePearlState(data.cards));
+    return { ok: true, message: 'Yedek geri yüklendi.' };
+  };
+
+  const handleResetProgress = () => applyStudyData({});
+
+  const handleDeleteAccount = () => {
+    const removedId = currentUser.id;
+    handleLogout();
+    localBackend.flushDeferredWrites();
+    const others = loadUsers().filter((user) => user.id !== removedId);
+    saveUsers(others);
+    // Notlar ve kartlar cihaza kayıtlıdır; başka hesap kalmadıysa onlar da silinir.
+    if (!others.some((user) => !isDemoAccount(user))) {
+      cases.forEach((item) => localBackend.remove(`notes:${item.id}`));
+      localBackend.remove('klinikiq-notebook-v1');
+      savePearlState(normalizePearlState({}));
+    }
+  };
+
   const addWrongAnswer = useCallback((clinicalCase, selected) => {
     if (!clinicalCase?.id) return;
     const isGeneratedTusQuestion = clinicalCase.branchId === 'tus-spot-olgular';
@@ -885,7 +995,7 @@ function App() {
     const questionSnapshot = isGeneratedTusQuestion ? toPlainStoredQuestion(clinicalCase) : null;
     const item = {
       caseId: clinicalCase.id,
-      title: isGeneratedTusQuestion ? buildGeneratedWrongTitle(clinicalCase) : clinicalCase.title,
+      title: isGeneratedTusQuestion ? buildGeneratedWrongTitle(clinicalCase) : (clinicalCase.title || compactText(clinicalCase.question, 90)),
       branchId: clinicalCase.branchId,
       branchName: isGeneratedTusQuestion
         ? `${clinicalCase.relatedBranch || clinicalCase.branchName || 'TUS'} · soru kaydı`
@@ -928,8 +1038,10 @@ function App() {
       : wrongAnswers.find((entry) => entry.caseId === caseIdOrEntry);
 
     setWrongAnswersPageOpen(false);
+    setSidePage(null);
 
-    if (isLegacyGeneratedWrongAnswerEntry(wrongAnswerEntry)) {
+    const isEmbeddedCase = Boolean(getCaseById(wrongAnswerEntry?.caseId));
+    if (!isEmbeddedCase && isLegacyGeneratedWrongAnswerEntry(wrongAnswerEntry)) {
       const restoredQuestion = wrongAnswerEntry?.questionSnapshot;
       if (!restoredQuestion?.diagnosis?.options?.length || !restoredQuestion?.diagnosis?.correct) return;
       clearTusQuestionTimer();
@@ -959,6 +1071,10 @@ function App() {
     setWrongAnswersPageOpen(false);
     setMode('study');
     setExamState(null);
+    setProductMode('tus');
+    setExamBuilderOpen(false);
+    setToolsTab(null);
+    setBranchDifficultyFilter('all');
     setSelectedBranchId(clinicalCase.branchId);
     setSelectedCaseId(clinicalCase.id);
     setIsCaseSidebarOpen(true);
@@ -971,42 +1087,37 @@ function App() {
   }, [sessionStats, currentUser?.id]);
 
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    localBackend.write(THEME_STORAGE_KEY, theme);
-  }, [theme]);
+    const query = window.matchMedia?.('(prefers-color-scheme: dark)');
+    const update = () => setSystemDark(query.matches);
+    query?.addEventListener('change', update);
+    return () => query?.removeEventListener('change', update);
+  }, []);
 
   useEffect(() => {
-    const shouldLockAuth = !currentUser;
-    document.documentElement.classList.toggle('klinikiq-auth-lock', shouldLockAuth);
-    document.body.classList.toggle('klinikiq-auth-lock', shouldLockAuth);
+    Object.assign(document.documentElement.dataset, { theme, color: prefs.color, size: prefs.size, reading: prefs.reading });
+  }, [theme, prefs.color, prefs.size, prefs.reading]);
 
-    if (shouldLockAuth) {
-      document.documentElement.style.overflow = 'hidden';
-      document.documentElement.style.height = '100dvh';
-      document.body.style.overflow = 'hidden';
-      document.body.style.height = '100dvh';
-      document.body.style.maxHeight = '100dvh';
-      document.body.style.position = 'relative';
-    } else {
-      document.documentElement.style.overflow = '';
-      document.documentElement.style.height = '';
-      document.body.style.overflow = '';
-      document.body.style.height = '';
-      document.body.style.maxHeight = '';
-      document.body.style.position = '';
-    }
+  useEffect(() => {
+    saveDevicePrefs(prefs);
+    if (currentUser?.id) persistCurrentUser({ prefs });
+  }, [prefs, currentUser?.id]);
 
-    return () => {
-      document.documentElement.classList.remove('klinikiq-auth-lock');
-      document.body.classList.remove('klinikiq-auth-lock');
-      document.documentElement.style.overflow = '';
-      document.documentElement.style.height = '';
-      document.body.style.overflow = '';
-      document.body.style.height = '';
-      document.body.style.maxHeight = '';
-      document.body.style.position = '';
+  useEffect(() => {
+    if (currentUser?.id) persistCurrentUser({ savedCaseIds });
+  }, [savedCaseIds, currentUser?.id]);
+
+  const updatePrefs = useCallback((patch) => setPrefs((current) => normalizePrefs({ ...current, ...patch })), []);
+  const toggleTheme = () => updatePrefs({ mode: theme === 'dark' ? 'light' : 'dark' });
+  const toggleSaved = useCallback((caseId) => setSavedCaseIds((current) => (current.includes(caseId) ? current.filter((id) => id !== caseId) : [caseId, ...current])), []);
+
+  useEffect(() => {
+    if (!currentUser || examState?.active) return undefined;
+    const onKeyDown = (event) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); setSearchOpen(true); }
     };
-  }, [currentUser]);
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [currentUser, examState?.active]);
 
   useEffect(() => {
     if (currentUser?.id) return;
@@ -1082,6 +1193,13 @@ function App() {
       : wrongAnswers
   ), [wrongAnswers, isDemoUser, accessibleCaseIds]);
 
+  // clockTick yalnız sınavda ilerler; tekrar listesi ilerleme değişince yeniden hesaplanır.
+  const dueIds = useMemo(() => new Set(dueCaseIds(progress).filter((caseId) => accessibleCaseIds.has(caseId))), [progress, accessibleCaseIds, toolsTab, examBuilderOpen]);
+  const dueCount = dueIds.size;
+  // Açıklamalar sonda gösterilecekse üst çubuktaki sayılar da yanıtı ele vermesin.
+  const hideLiveScore = Boolean(examState?.active && !examState.instantFeedback);
+  const wrongCaseIds = useMemo(() => new Set(visibleWrongAnswers.map((entry) => entry.caseId).filter((caseId) => accessibleCaseIds.has(caseId))), [visibleWrongAnswers, accessibleCaseIds]);
+
   const tusQuestionBranches = useMemo(() => STATIC_TUS_BRANCH_OPTIONS, []);
 
   const activeExamCaseMeta = useMemo(() => (examState?.active ? {
@@ -1100,6 +1218,8 @@ function App() {
   }, []);
 
   const openPearlStudy = useCallback(({ filter = 'all', branchFilter = 'all', catalogId = '' } = {}) => {
+    setProductMode('tus');
+    setExamBuilderOpen(false);
     clearTusQuestionTimer();
     setExamState(null);
     setTusPracticeState(defaultTusPracticeState);
@@ -1109,26 +1229,6 @@ function App() {
     setMode('study');
     setPearlStudyState({ active: true, filter, branchFilter, catalogId });
     scrollToTopSmart({ smooth: false });
-  }, []);
-
-  const openAllWrongAnswers = useCallback(() => {
-    clearTusQuestionTimer();
-    closePearlStudy();
-    setExamState(null);
-    setTusPracticeState(defaultTusPracticeState);
-    setSelectedBranchId(null);
-    setSelectedCaseId(null);
-    setMode('study');
-    setWrongAnswersPageOpen(true);
-    scrollToTopSmart({ smooth: false });
-  }, [closePearlStudy]);
-
-  const closeAllWrongAnswers = useCallback(() => {
-    setWrongAnswersPageOpen(false);
-    queueMicrotask(() => {
-      const wrongPanel = document.getElementById('wrong-answers-section');
-      if (wrongPanel) wrongPanel.scrollIntoView({ behavior: 'auto', block: 'start' });
-    });
   }, []);
 
   const clearBranchRouteTimers = useCallback(() => {
@@ -1146,6 +1246,10 @@ function App() {
     const branchPool = sortCasesBySolvedStatus(rawBranchPool, solvedCaseIdSet);
     if (!branchPool.length) return;
 
+    setSidePage(null);
+    setProductMode('tus');
+    setExamBuilderOpen(false);
+    setExamState(null);
     clearBranchRouteTimers();
     setBranchRouteTransition(null);
     setBranchDifficultyFilter('all');
@@ -1189,6 +1293,13 @@ function App() {
     });
   }, []);
 
+  // Aşamalı vakanın sonraki soruları: günlük hedefe sayılır, yanlış yanıt vakayı tekrar planına alır.
+  const caseDrawerRef = useRef(null);
+  const startAdaptiveExam = () => startBlockExam(buildAdaptiveExam({ cases: accessibleCases, branches: visibleBranches, progress, dueIds, wrongIds: wrongCaseIds, solvedIds: solvedCaseIdSet, count: 10 }), 'Bana göre sınav', { count: 10, secondsPerQuestion: 90, instantFeedback: prefs.examInstant ?? false });
+  const handleStepAnswer = useCallback(({ clinicalCase, isCorrect }) => {
+    setProgress((current) => recordAnswer(current, { caseId: clinicalCase.id, branchId: clinicalCase.branchId, isCorrect }));
+  }, []);
+
   const handleSubmitAnswer = useCallback(({ clinicalCase, selected, isCorrect }) => {
     const existingExamAnswer = examState?.active ? examState.answers?.[clinicalCase.id] : null;
     if (existingExamAnswer) return existingExamAnswer.attemptResult;
@@ -1197,6 +1308,7 @@ function App() {
 
     startTransition(() => {
       markCaseSolved(clinicalCase.id);
+      setProgress((current) => recordAnswer(current, { caseId: clinicalCase.id, branchId: clinicalCase.branchId, isCorrect }));
 
       if (!isCorrect) {
         addWrongAnswer(clinicalCase, selected);
@@ -1256,6 +1368,8 @@ function App() {
 
 
   const handleStartTusGeneratorModule = useCallback(() => {
+    setProductMode('tus');
+    setExamBuilderOpen(false);
     clearTusQuestionTimer();
     latestTusQuestionRequestId.current += 1;
     setMode('study');
@@ -1377,13 +1491,14 @@ function App() {
     return { ...scored, earnedPoints, nextStreak: isCorrect ? tusPracticeStats.streak + 1 : 0 };
   }, [addWrongAnswer, tusPracticeStats.streak]);
 
-  function startBlockExam(sourceCases = accessibleCases, title = isDemoUser ? DEMO_EXAM_TITLE : 'Genel klinik blok sınavı') {
+  function startBlockExam(sourceCases = accessibleCases, title = isDemoUser ? DEMO_EXAM_TITLE : 'Genel klinik blok sınavı', { count = 10, secondsPerQuestion = 90, instantFeedback = false } = {}) {
     const safeSourceCases = (Array.isArray(sourceCases) ? sourceCases : accessibleCases)
       .filter((clinicalCase) => accessibleCaseIds.has(clinicalCase.id));
     const examSourceCases = safeSourceCases.length ? safeSourceCases : accessibleCases;
-    const pool = buildTimedExamPool(examSourceCases, solvedCaseMap, 10);
+    const pool = buildTimedExamPool(examSourceCases, solvedCaseMap, count);
     if (!pool.length) return;
     clearTusQuestionTimer();
+    setSidePage(null);
     setMode('exam');
     setTusPracticeState(defaultTusPracticeState);
     closePearlStudy();
@@ -1394,13 +1509,40 @@ function App() {
       caseIds: pool.map((item) => item.id),
       currentIndex: 0,
       answers: {},
-      durationSeconds: pool.length * 90,
+      durationSeconds: pool.length * secondsPerQuestion,
       startedAt: Date.now(),
+      instantFeedback,
     });
+    setClockTick(Date.now());
+    setExamBuilderOpen(false);
+    setWrongAnswersPageOpen(false);
+    setToolsTab(null);
     setSelectedBranchId(null);
     setSelectedCaseId(null);
     scrollToTopSmart({ smooth: false });
   }
+
+  const openExamBuilder = () => {
+    if (isDemoUser) { startBlockExam(accessibleCases, DEMO_EXAM_TITLE, { instantFeedback: true }); return; }
+    if (examState?.active) return;
+    clearTusQuestionTimer();
+    setProductMode('tus');
+    setTusPracticeState(defaultTusPracticeState);
+    closePearlStudy();
+    setExamState(null);
+    setWrongAnswersPageOpen(false);
+    setSelectedBranchId(null);
+    setSelectedCaseId(null);
+    setMode('exam');
+    setExamBuilderOpen(true);
+    scrollToTopSmart({ smooth: false });
+  };
+
+  const closeTools = useCallback(() => setToolsTab(null), []);
+  const goToExamCase = (index) => {
+    setExamState((current) => (current?.active ? { ...current, currentIndex: Math.max(0, Math.min(index, current.caseIds.length - 1)) } : current));
+    scrollToTopSmart({ smooth: false });
+  };
 
   const goToNextExamCase = useCallback(() => {
     setExamState((current) => {
@@ -1419,70 +1561,70 @@ function App() {
   }, []);
 
   const finalizeExam = useCallback(() => {
-    setExamState((current) => {
-      if (!current?.active) return current;
+    const current = examState;
+    if (!current?.active || finishedExamId.current === current.startedAt) return;
+    finishedExamId.current = current.startedAt;
 
-      const elapsed = Math.floor((Date.now() - current.startedAt) / 1000);
-      const timeUsedSeconds = Math.min(current.durationSeconds, elapsed);
-      const review = current.caseIds
-        .filter((caseId) => accessibleCaseIds.has(caseId))
-        .map((caseId) => {
-          const item = accessibleCaseIndex.byId.get(caseId);
-          if (!item) return null;
-          const branch = resolveBranchById(item.branchId);
-          const answer = current.answers[caseId];
-          return {
-            caseId,
-            title: item.title,
-            branchId: item.branchId,
-            branchName: branch?.name ?? 'Klinik branş',
-            selected: answer?.selected ?? null,
-            isCorrect: answer?.isCorrect ?? false,
-            correctAnswer: item.diagnosis.correct,
-            earnedPoints: answer?.attemptResult?.earnedPoints ?? 0,
-          };
-        })
-        .filter(Boolean);
+    const elapsed = Math.floor((Date.now() - current.startedAt) / 1000);
+    const timeUsedSeconds = Math.min(current.durationSeconds, elapsed);
+    const review = current.caseIds
+      .filter((caseId) => accessibleCaseIds.has(caseId))
+      .map((caseId) => {
+        const item = accessibleCaseIndex.byId.get(caseId);
+        if (!item) return null;
+        const branch = resolveBranchById(item.branchId);
+        const answer = current.answers[caseId];
+        return {
+          caseId,
+          title: item.title || compactText(item.question, 110),
+          branchId: item.branchId,
+          branchName: branch?.name ?? 'Klinik branş',
+          selected: answer?.selected ?? null,
+          isCorrect: answer?.isCorrect ?? false,
+          correctAnswer: item.diagnosis.correct,
+          earnedPoints: answer?.attemptResult?.earnedPoints ?? 0,
+        };
+      })
+      .filter(Boolean);
 
-      const total = review.length;
-      const correct = review.filter((item) => item.isCorrect).length;
-      const score = review.reduce((sum, item) => sum + item.earnedPoints, 0);
-      const accuracy = total ? Math.round((correct / total) * 100) : 0;
+    const total = review.length;
+    const correct = review.filter((item) => item.isCorrect).length;
+    const score = review.reduce((sum, item) => sum + item.earnedPoints, 0);
+    const accuracy = total ? Math.round((correct / total) * 100) : 0;
 
-      const branchBreakdown = Object.values(review.reduce((accumulator, item) => {
-        if (!accumulator[item.branchId]) {
-          accumulator[item.branchId] = {
-            branchId: item.branchId,
-            branchName: item.branchName,
-            total: 0,
-            correct: 0,
-          };
-        }
-        accumulator[item.branchId].total += 1;
-        accumulator[item.branchId].correct += item.isCorrect ? 1 : 0;
-        return accumulator;
-      }, {})).map((item) => ({
-        ...item,
-        accuracy: item.total ? Math.round((item.correct / item.total) * 100) : 0,
-      }));
+    const branchBreakdown = Object.values(review.reduce((accumulator, item) => {
+      if (!accumulator[item.branchId]) {
+        accumulator[item.branchId] = {
+          branchId: item.branchId,
+          branchName: item.branchName,
+          total: 0,
+          correct: 0,
+        };
+      }
+      accumulator[item.branchId].total += 1;
+      accumulator[item.branchId].correct += item.isCorrect ? 1 : 0;
+      return accumulator;
+    }, {})).map((item) => ({
+      ...item,
+      accuracy: item.total ? Math.round((item.correct / item.total) * 100) : 0,
+    }));
 
-      const result = {
-        id: Date.now(),
-        title: current.title,
-        total,
-        correct,
-        score,
-        accuracy,
-        timeUsedSeconds,
-        durationSeconds: current.durationSeconds,
-        branchBreakdown,
-        review,
-      };
+    const result = {
+      id: Date.now(),
+      title: current.title,
+      total,
+      correct,
+      score,
+      accuracy,
+      timeUsedSeconds,
+      durationSeconds: current.durationSeconds,
+      branchBreakdown,
+      review,
+    };
 
-      setExamHistory((history) => [result, ...history].slice(0, 12));
-      return { active: false, result };
-    });
-  }, [accessibleCaseIds, accessibleCaseIndex]);
+    setExamHistory((history) => [result, ...history].slice(0, 12));
+    setExamState({ active: false, result });
+  }, [accessibleCaseIds, accessibleCaseIndex, examState]);
 
   useEffect(() => {
     if (examState?.active && remainingSeconds === 0) {
@@ -1492,6 +1634,7 @@ function App() {
 
   const resetExamToHome = () => {
     setProductMode('tus');
+    setExamBuilderOpen(false);
     clearTusQuestionTimer();
     setExamState(null);
     setTusPracticeState(defaultTusPracticeState);
@@ -1507,6 +1650,7 @@ function App() {
   const switchProductMode = (nextMode) => {
     if (nextMode === productMode) return;
     clearTusQuestionTimer();
+    setExamBuilderOpen(false);
     setProductMode(nextMode);
     setTusPracticeState(defaultTusPracticeState);
     setExamState(null);
@@ -1518,165 +1662,134 @@ function App() {
     scrollToTopSmart({ smooth: false });
   };
 
+  const openReview = () => {
+    if (examState?.active) return;
+    clearTusQuestionTimer();
+    setProductMode('tus');
+    setExamBuilderOpen(false);
+    setExamState(null);
+    setTusPracticeState(defaultTusPracticeState);
+    closePearlStudy();
+    setMode('study');
+    setSelectedBranchId(null);
+    setSelectedCaseId(null);
+    setWrongAnswersPageOpen(true);
+    scrollToTopSmart({ smooth: false });
+  };
+  const openSidePage = (name, tab, item) => {
+    if (examState?.active) return;
+    openReview();
+    setWrongAnswersPageOpen(false);
+    setSidePage({ name, tab, item });
+  };
+  const leaveTo = (action) => () => { setSidePage(null); action(); };
+  const startReview = () => startBlockExam(accessibleCases.filter((item) => dueIds.has(item.id)), 'Bugünün tekrarı', { count: 20, secondsPerQuestion: 120, instantFeedback: true });
+  const navItems = [
+    { id: 'home', label: 'Ana sayfa', icon: 'Home', onClick: leaveTo(resetExamToHome) },
+    { id: 'exam', label: 'Sınav', icon: 'Stopwatch', onClick: leaveTo(openExamBuilder) },
+    { id: 'review', label: 'Tekrar', icon: 'RotateCcw', badge: dueCount, onClick: leaveTo(openReview) },
+    { id: 'cards', label: 'Kartlar', icon: 'LayeredCards', onClick: leaveTo(() => openPearlStudy({ filter: 'all', branchFilter: 'all' })) },
+    { id: 'tools', label: 'Araçlar', icon: 'Calculator', extra: true, onClick: () => openSidePage('tools') },
+    { id: 'generate', label: 'Soru üret', icon: 'Lightbulb', extra: true, onClick: leaveTo(handleStartTusGeneratorModule) },
+    { id: 'komite', label: 'Komite', icon: 'BookOpen', extra: true, onClick: leaveTo(() => switchProductMode('komite')) },
+  ];
+  const openProfile = (tab = 'profile') => openSidePage('profile', tab);
+  const examDays = daysUntil(currentUser?.profile?.examDate);
+  const lastEntry = Object.entries(progress.cases).sort((a, b) => b[1].t - a[1].t)[0];
+  const lastCase = lastEntry ? accessibleCaseIndex.byId.get(lastEntry[0]) : null;
+  const activeTab = sidePage ? sidePage.name : productMode === 'komite' ? 'komite' : wrongAnswersPageOpen ? 'review' : pearlStudyState.active ? 'cards' : tusPracticeState.active ? 'generate' : examBuilderOpen || examState ? 'exam' : 'home';
+
   if (!currentUser) {
     return (
-      <main className="app-shell premium-shell" data-theme={theme}>
-        <PerformanceOptimizer />
-        <PremiumCursor />
-        <KlinikIQCustomScrollbars />
+      <main className="app-shell" data-theme={theme}>
+        <GlossaryPopover />
         <AuthPanel
           onLogin={handleLogin}
           onRegister={handleRegister}
           onGoogleLogin={handleGoogleLogin}
           onDemoStart={handleDemoStart}
+          demoCaseCount={demoCases.length}
           theme={theme}
-          onToggleTheme={() => setTheme((current) => current === 'dark' ? 'light' : 'dark')}
+          onToggleTheme={toggleTheme}
         />
       </main>
     );
   }
 
   return (
-    <main className="app-shell premium-shell" data-theme={theme}>
-      <PerformanceOptimizer />
-      <PremiumCursor />
-      <KlinikIQCustomScrollbars />
-      <nav className="top-shell-nav global-topbar-v55" aria-label="KlinikIQ üst gezinme">
-        <button className="nav-brand nav-brand-icon-only global-nav-brand-v55" type="button" onClick={resetExamToHome} aria-label="KlinikIQ ana ekrana dön" title="KlinikIQ">
-          <span className="nav-brand-mark nav-brand-mark-pulse" aria-hidden="true"><BrandMark title="" /></span>
-          <strong className="nav-brand-wordmark">KlinikIQ</strong>
-        </button>
+    <main className="app-shell" data-theme={theme}>
+      <GlossaryPopover />
+      {examState?.active ? null : (
+        <Sidebar
+          items={navItems}
+          active={activeTab}
+          user={currentUser}
+          caption={examDays === null ? (isDemoUser ? 'Demo hesabı' : 'Profil ve ayarlar') : examDays ? `Sınava ${examDays} gün` : 'Sınav bugün'}
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          onHome={leaveTo(resetExamToHome)}
+          onProfile={() => openProfile()}
+          onSearch={() => setSearchOpen(true)}
+          onFocus={() => openSidePage('tools', 'focus')}
+        />
+      )}
+      <div className="stage">
+      <ErrorBoundary resetKey={`${activeTab}-${sidePage?.name}-${selectedCaseId}-${examState?.currentIndex}`}>
 
-        <div className="segmented-control product-mode-switch global-product-switch-v55" aria-label="Ürün modu seçimi">
-          <button
-            type="button"
-            className={productMode === 'komite' ? 'active' : ''}
-            onClick={() => switchProductMode('komite')}
-            aria-pressed={productMode === 'komite'}
-          >
-            <span>Komite</span>
-          </button>
-          <button
-            type="button"
-            className={productMode === 'tus' ? 'active' : ''}
-            onClick={() => switchProductMode('tus')}
-            aria-pressed={productMode === 'tus'}
-          >
-            <span>TUS</span>
-          </button>
-        </div>
-
-        {productMode === 'tus' ? (
-          <div className="segmented-control nav-mode-switch global-context-switch-v55" aria-label="TUS çalışma modu seçimi">
-            <button
-              type="button"
-              className={mode === 'study' && !examState?.active ? 'active' : ''}
-              onClick={resetExamToHome}
-              aria-pressed={mode === 'study' && !examState?.active}
-            >
-              <Icon name="Lightbulb" />
-              <span>Öğrenme</span>
-            </button>
-            <button
-              type="button"
-              className={mode === 'exam' || examState?.active ? 'active' : ''}
-              onClick={() => setMode('exam')}
-              aria-pressed={mode === 'exam' || examState?.active}
-            >
-              <Icon name="ClipboardList" />
-              <span>Sınav</span>
-            </button>
-            <button
-              type="button"
-              className={hardMode ? 'active hard-mode-tab hard-mode-active' : 'hard-mode-tab'}
-              onClick={() => setHardMode((current) => !current)}
-              aria-pressed={hardMode}
-              title="Referans değerleri ve ipuçları azaltılır"
-            >
-              <Icon name="TrendUp" />
-              <span>Zor</span>
-            </button>
-          </div>
-        ) : (
-          <div className="segmented-control nav-mode-switch global-context-switch-v55 komite-context-switch" aria-label="Komite çalışma bağlamı">
-            <button type="button" className="active" aria-pressed="true"><Icon name="Notes" /><span>Materyal</span></button>
-            <button type="button" aria-pressed="false" disabled><Icon name="BookOpen" /><span>Ders</span></button>
-            <button type="button" aria-pressed="false" disabled><Icon name="LayeredCards" /><span>Kartlar</span></button>
-          </div>
-        )}
-
-        <div className="nav-actions global-nav-actions-v55" aria-label="Oturum eylemleri">
-          <span className="nav-user-chip nav-user-card nav-user-icon-only" aria-label={`Kullanıcı ${currentUser.name}`} title={currentUser.name}>
-            <Icon name="User" />
-          </span>
-          <button
-            type="button"
-            className="nav-wrong-chip nav-stat-chip"
-            onClick={() => {
-              clearTusQuestionTimer();
-              setSelectedBranchId(null);
-              setSelectedCaseId(null);
-              setExamState(null);
-              setTusPracticeState(defaultTusPracticeState);
-              closePearlStudy();
-              setWrongAnswersPageOpen(false);
-              setMode('study');
-              queueMicrotask(() => {
-                const wrongPanel = document.getElementById('wrong-answers-section');
-                if (wrongPanel) {
-                  wrongPanel.scrollIntoView({ behavior: 'auto', block: 'start' });
-                } else {
-                  scrollToTopSmart({ smooth: false });
-                }
-              });
-            }}
-            aria-label="Yanlış çözülenler"
-            title="Yanlış çözülenler"
-          >
-            <Icon name="RotateCcw" />
-            <span>Yanlış</span>
-            <strong>{visibleWrongAnswers.length}</strong>
-          </button>
-          <span className="nav-score-chip nav-stat-chip" aria-label={`Puan ${sessionStats.score}`} title={`Puan ${sessionStats.score}`}>
-            <Icon name="Trophy" />
-            <span>Puan</span>
-            <strong>{sessionStats.score}</strong>
-          </span>
-          <button type="button" className="btn btn-primary btn-icon nav-cta nav-cta-icon-only" onClick={() => startBlockExam(accessibleCases, isDemoUser ? DEMO_EXAM_TITLE : 'Genel klinik blok sınavı')} title={isDemoUser ? 'Demo blok başlat' : 'Blok sınav başlat'} aria-label={isDemoUser ? 'Demo blok başlat' : 'Blok sınav başlat'}>
-            <Icon name="Timer" />
-          </button>
-          <ThemeToggle
-            theme={theme}
-            onToggleTheme={() => setTheme((current) => current === 'dark' ? 'light' : 'dark')}
-            variant="navIcon"
-            className="nav-theme-toggle"
+      {sidePage?.name === 'tools' ? (
+        <Suspense fallback={null}>
+          <ToolsPage key={`${sidePage.tab}-${sidePage.item}`} initialTab={sidePage.tab} initialItem={sidePage.item} cases={accessibleCases} branches={visibleBranches} solvedIds={solvedCaseIdSet} onOpenCase={openWrongCase} />
+        </Suspense>
+      ) : sidePage?.name === 'profile' ? (
+        <Suspense fallback={null}>
+          <ProfileScreen
+            key={sidePage.tab}
+            initialTab={sidePage.tab}
+            user={currentUser}
+            isDemo={isDemoUser}
+            prefs={prefs}
+            progress={progress}
+            cases={accessibleCases}
+            branches={visibleBranches}
+            examHistory={examHistory}
+            onSave={handleSaveProfile}
+            onPrefs={updatePrefs}
+            onOpenExam={(exam) => { setSidePage(null); setExamState({ active: false, result: exam }); scrollToTopSmart(); }}
+            onChangePassword={handleChangePassword}
+            onExport={handleExportBackup}
+            onImport={handleImportBackup}
+            onReset={handleResetProgress}
+            onDelete={handleDeleteAccount}
+            onLogout={handleLogout}
           />
-          <button type="button" className="btn btn-icon nav-logout-btn" onClick={handleLogout} aria-label="Çıkış yap" title="Çıkış yap">
-            <Icon name="LogIn" />
-          </button>
-        </div>
-      </nav>
-
-
-      {productMode === 'komite' ? (
+        </Suspense>
+      ) : productMode === 'komite' ? (
         <Suspense fallback={null}>
           <KomiteModeWorkspace currentUser={currentUser} />
         </Suspense>
       ) : wrongAnswersPageOpen ? (
-        <WrongAnswersFullPage
-          wrongAnswers={visibleWrongAnswers}
-          onBack={closeAllWrongAnswers}
-          onOpenCase={openWrongCase}
-          onRemoveCase={removeWrongAnswer}
-          onClearAll={clearWrongAnswers}
-        />
-      ) : pearlStudyState.active ? (
         <Suspense fallback={null}>
+          <StudyReviewHub
+            wrongAnswers={visibleWrongAnswers}
+            progress={progress}
+            cases={accessibleCases}
+            branches={visibleBranches}
+            dueCount={dueCount}
+            onStartReview={startReview}
+            savedCases={savedCaseIds.map((id) => accessibleCaseIndex.byId.get(id)).filter(Boolean)}
+            onToggleSaved={toggleSaved}
+            onStartWrongExam={(rows) => { const ids = new Set(rows.map((item) => item.caseId)); startBlockExam(accessibleCases.filter((item) => ids.has(item.id)), 'Yanlışlarım', { count: 20, secondsPerQuestion: 120, instantFeedback: true }); }}
+            onOpenCase={openWrongCase}
+            onRemoveCase={removeWrongAnswer}
+            onClearAll={clearWrongAnswers}
+            onOpenPearlStudy={openPearlStudy}
+          />
+        </Suspense>
+      ) : pearlStudyState.active ? (
+        <Suspense fallback={<RouteFallback />}>
           <TusPearlStudyScreen
             initialFilter={pearlStudyState.filter}
             initialBranchFilter={pearlStudyState.branchFilter}
-            initialCatalogId={pearlStudyState.catalogId}
-            onBack={resetExamToHome}
           />
         </Suspense>
       ) : tusPracticeState.active ? (
@@ -1704,24 +1817,25 @@ function App() {
         <Suspense fallback={null}>
           <ExamResults
           result={examState.result}
-          onRestart={() => startBlockExam(accessibleCases, isDemoUser ? DEMO_EXAM_TITLE : 'Genel klinik blok sınavı')}
+onRestart={openExamBuilder}
+          onOpenCase={openWrongCase}
             onHome={resetExamToHome}
           />
         </Suspense>
       ) : examState?.active && selectedCase ? (
-        <section className="page-shell exam-active-shell stable-case-page-shell timed-exam-shell">
-          <section className="exam-banner-card card-surface timed-exam-header">
-            <div>
-              <h2>{examState.title}</h2>
-              <p>
-                Soru {examState.currentIndex + 1} / {examState.caseIds.length} · Kalan süre{' '}
-                {Math.floor(remainingSeconds / 60)}:{String(remainingSeconds % 60).padStart(2, '0')}
-              </p>
-            </div>
-            <button type="button" className="btn btn-secondary" onClick={finalizeExam}>Bloku bitir</button>
-          </section>
+        <section className="page page-case">
+          <header className="exam-head">
+            <h1>{examState.title}</h1>
+            <p className="clock" data-low={remainingSeconds < 60 || undefined}>Kalan süre <b>{Math.floor(remainingSeconds / 60)}:{String(remainingSeconds % 60).padStart(2, '0')}</b></p>
+            <button type="button" className="btn" onClick={finalizeExam}>Sınavı bitir</button>
+          </header>
+          <nav className="exam-navigator" aria-label="Sorular arasında gezin">
+            {examState.caseIds.map((caseId, index) => (
+              <button key={caseId} type="button" className={`bubble ${examState.answers[caseId] ? 'answered' : ''}`} aria-current={index === examState.currentIndex ? "true" : undefined} aria-label={`Soru ${index + 1}${examState.answers[caseId] ? ', yanıtlandı' : ''}`} ref={index === examState.currentIndex ? keepInRow : undefined} onClick={() => goToExamCase(index)}>{index + 1}</button>
+            ))}
+          </nav>
 
-          <div className="case-route-transition timed-exam-layout" data-case-id={selectedCase.id}>
+          <div key={selectedCase.id}>
             <Suspense fallback={null}>
               <CasePlayer
                 clinicalCase={selectedCase}
@@ -1729,10 +1843,10 @@ function App() {
                 mode="exam"
                 onRandomCase={noopRandomCase}
                 onSubmitAnswer={handleSubmitAnswer}
-                tutorMode={tutorMode}
-                onToggleTutorMode={handleToggleTutorMode}
+                tutorMode={Boolean(examState.instantFeedback)}
                 hardMode={hardMode}
-                isSolved={solvedCaseIdSet.has(selectedCase.id)}
+                autoOpenTests={prefs.autoTests}
+                isSolved={false}
                 examMeta={activeExamCaseMeta}
                 onAdvanceExam={goToNextExamCase}
                 onPreviousExam={goToPreviousExamCase}
@@ -1741,175 +1855,124 @@ function App() {
             </Suspense>
           </div>
         </section>
+      ) : examBuilderOpen ? (
+        <Suspense fallback={null}>
+          <ExamBuilderScreen
+            cases={accessibleCases}
+            branches={visibleBranches}
+            solvedIds={solvedCaseIdSet}
+            dueIds={dueIds}
+            wrongIds={wrongCaseIds}
+            matchesLevel={matchesBranchDifficulty}
+            defaults={prefs}
+            progress={progress}
+            onStart={(pool, options) => startBlockExam(pool, options.title, options)}
+          />
+        </Suspense>
       ) : selectedBranch && selectedCase ? (
-        <section className="page-shell case-page-shell case-page-bottomrail stable-case-page-shell">
-          <section className="content-layout full-width-content-layout">
-            <section className="branch-header-v8 card-surface">
-              <div className="branch-header-v8-main">
-                <button className="branch-back-v8" type="button" onClick={() => { setWrongAnswersPageOpen(false); setSelectedBranchId(null); setBranchDifficultyFilter('all'); }}>
-                  <span aria-hidden="true">←</span>
-                  <span>Branşlara dön</span>
-                </button>
-                <div className="branch-header-text">
-                  <h2>{selectedBranch.name}</h2>
-                </div>
-              </div>
-              <div className="branch-inline-actions">
-                <div className="branch-difficulty-filter" role="group" aria-label="Zorluk filtresi">
-                  <button
-                    type="button"
-                    className={['difficulty-filter-pill', 'difficulty-all', branchDifficultyFilter === 'all' ? 'active' : ''].filter(Boolean).join(' ')}
-                    onClick={() => handleBranchDifficultyFilterChange('all')}
-                    aria-pressed={branchDifficultyFilter === 'all'}
-                  >
-                    Tümü
-                  </button>
-                  {BRANCH_DIFFICULTY_OPTIONS.map((difficultyOption) => {
-                    const optionCount = branchDifficultyCounts[difficultyOption] || 0;
-                    const disabled = optionCount < 1;
-                    return (
-                      <button
-                        key={difficultyOption}
-                        type="button"
-                        className={[
-                          'difficulty-filter-pill',
-                          `difficulty-${difficultyOption.toLocaleLowerCase('tr')}`,
-                          branchDifficultyFilter === difficultyOption ? 'active' : '',
-                        ].filter(Boolean).join(' ')}
-                        onClick={() => handleBranchDifficultyFilterChange(difficultyOption)}
-                        disabled={disabled}
-                        aria-pressed={branchDifficultyFilter === difficultyOption}
-                        title={`${difficultyOption}: ${optionCount} olgu`}
-                      >
-                        {difficultyOption}
-                      </button>
-                    );
-                  })}
-                </div>
-                <span className="branch-case-count">
-                  {branchDifficultyFilter === 'all'
-                    ? `${branchCases.length} olgu`
-                    : `${activeBranchCasePool.length}/${branchCases.length} olgu`}
-                </span>
-                <button type="button" className="btn btn-primary" onClick={() => startBlockExam(activeBranchCasePool, isDemoUser ? DEMO_EXAM_TITLE : `${selectedBranch.name} blok sınavı`)} disabled={!activeBranchCasePool.length}>
-                  {isDemoUser ? 'Demo bloku aç' : 'Branş bloku oluştur'}
-                </button>
-              </div>
-            </section>
+        <section className="page page-case">
+          <header className="case-bar">
+            <h2><BranchIcon branchId={selectedBranch.id} size={36} />{selectedBranch.name}</h2>
+            <label className="inline-select">Zorluk
+              <select value={branchDifficultyFilter} onChange={(event) => handleBranchDifficultyFilterChange(event.target.value)}>
+                <option value="all">Hepsi ({branchCases.length})</option>
+                {BRANCH_DIFFICULTY_OPTIONS.filter((option) => branchDifficultyCounts[option]).map((option) => <option key={option} value={option}>{option} ({branchDifficultyCounts[option]})</option>)}
+              </select>
+            </label>
+            <button type="button" className="btn quiet case-list-btn" onClick={() => caseDrawerRef.current?.showModal()}><Icon name="ClipboardList" size={19} /><span>Sorular</span></button>
+            <button type="button" className="btn quiet" aria-pressed={savedCaseIds.includes(selectedCase.id)} onClick={() => toggleSaved(selectedCase.id)}><Icon name="Bookmark" size={19} /><span>{savedCaseIds.includes(selectedCase.id) ? 'Kaydedildi' : 'Kaydet'}</span></button>
+            <button type="button" className="btn quiet case-tools-btn" onClick={() => setToolsTab('calc')}><Icon name="Calculator" size={19} /><span>Araçlar</span></button>
+            <button type="button" className="btn" onClick={() => startBlockExam(activeBranchCasePool, isDemoUser ? DEMO_EXAM_TITLE : `${selectedBranch.name} sınavı`)} disabled={!activeBranchCasePool.length}>10 soruluk sınav</button>
+          </header>
 
-            <div className="case-route-transition" data-case-id={selectedCase.id}>
-              <Suspense fallback={null}>
-                <CasePlayer
-                  clinicalCase={selectedCase}
-                  branch={selectedBranch}
-                  mode={mode}
-                  onRandomCase={handleRandomCase}
-                  onSubmitAnswer={handleSubmitAnswer}
-                  tutorMode={tutorMode}
-                  onToggleTutorMode={handleToggleTutorMode}
-                  hardMode={hardMode}
-                  isSolved={solvedCaseIdSet.has(selectedCase.id)}
-                />
-              </Suspense>
+          <Suspense fallback={null}>
+            <CasePlayer
+              key={selectedCase.id}
+              clinicalCase={selectedCase}
+              branch={selectedBranch}
+              mode={mode}
+              onRandomCase={handleRandomCase}
+              onSubmitAnswer={handleSubmitAnswer}
+              onStepAnswer={handleStepAnswer}
+              tutorMode={tutorMode}
+              hardMode={hardMode}
+              autoOpenTests={prefs.autoTests}
+              isSolved={solvedCaseIdSet.has(selectedCase.id)}
+            />
+          </Suspense>
+
+          <dialog ref={caseDrawerRef} className="case-drawer" aria-label={`${selectedBranch.name} soruları`} onClick={(event) => { if (event.target === event.currentTarget) event.currentTarget.close(); }}>
+            <header className="case-drawer-head">
+              <h2>{selectedBranch.name} <small>{branchCases.filter((item) => solvedCaseIdSet.has(item.id)).length} / {branchCases.length} çözüldü</small></h2>
+              <button type="button" className="icon-btn" aria-label="Soru listesini kapat" onClick={() => caseDrawerRef.current?.close()}><Icon name="X" size={20} /></button>
+              <label className="search">
+                <Icon name="Search" size={17} />
+                <input type="search" value={bottomCaseSearchQuery} onChange={(event) => setBottomCaseSearchQuery(event.target.value)} placeholder="Vaka, tanı veya terim ara" autoComplete="off" aria-label="Bu branşta ara" />
+              </label>
+            </header>
+            <div className="case-drawer-body">
+            {hasBottomCaseSearch && searchedBranchCasePool.length === 0
+              ? <p role="status">Eşleşen soru yok. Daha kısa bir kelime dene.</p>
+              : <CaseList cases={searchedBranchCasePool} selectedCaseId={selectedCase.id} onSelectCase={(...args) => { caseDrawerRef.current?.close(); handleSelectCase(...args); }} solvedCaseIds={solvedCaseIdSet} />}
             </div>
-
-            <section className="bottom-case-browser card-surface">
-              <div className="bottom-case-browser-head">
-                <div>
-                  <h3>Diğer olgular</h3>
-                </div>
-                <div className="bottom-case-browser-tools">
-                  <div className={`bottom-case-search ${bottomCaseSearchQuery ? 'has-value' : ''}`.trim()} role="search">
-                    <span className="bottom-case-search-icon" aria-hidden="true"><Icon name="Search" /></span>
-                    <input
-                      type="text"
-                      value={bottomCaseSearchQuery}
-                      onChange={(event) => setBottomCaseSearchQuery(event.target.value)}
-                      placeholder="Olgu, tanı veya terim ara"
-                      autoComplete="off"
-                      aria-label="Diğer olgular içinde ara"
-                    />
-                    {bottomCaseSearchQuery ? (
-                      <button type="button" className="bottom-case-search-clear" onClick={() => setBottomCaseSearchQuery('')} aria-label="Aramayı temizle">
-                        <Icon name="X" />
-                      </button>
-                    ) : null}
-                  </div>
-                  <span className="bottom-case-browser-count">
-                    {hasBottomCaseSearch ? `${searchedBranchCasePool.length}/${activeBranchCasePool.length} olgu` : `${activeBranchCasePool.length} olgu`}
-                  </span>
-                </div>
-              </div>
-              {hasBottomCaseSearch && searchedBranchCasePool.length === 0 ? (
-                <div className="bottom-case-search-empty" role="status">
-                  <strong>Sonuç bulunamadı.</strong>
-                  <span>Başlık, soru kökü, anahtar terim ve açıklama alanlarında eşleşme aranıyor.</span>
-                </div>
-              ) : (
-                <CaseList cases={searchedBranchCasePool} selectedCaseId={selectedCase.id} onSelectCase={handleSelectCase} layout="horizontal" solvedCaseIds={solvedCaseIdSet} />
-              )}
-            </section>
-          </section>
+          </dialog>
         </section>
       ) : (
-        <section className="page-shell home-page-shell minimal-home-shell">
+        <>
           {isDemoUser ? (
-            <section className="demo-access-banner card-surface" aria-label="Demo sürüm bilgisi">
-              <div>
-                <strong>Ücretsiz demo sürüm</strong>
-                <p>Bu hesap yalnızca {demoCases.length} sabit demo vakasına erişebilir. Premium vaka havuzu, branş arşivi ve genel blok sınavları kapalıdır.</p>
-              </div>
-              <button type="button" className="btn btn-primary" onClick={() => startBlockExam(accessibleCases, DEMO_EXAM_TITLE)}>
-                <Icon name="Timer" /> {demoCases.length} vakalık demoyu başlat
-              </button>
+            <section className="demo-strip">
+              <p><strong>Demo hesabındasın.</strong> {demoCases.length} vaka açık. Tamamı için ücretsiz hesap aç.</p>
+              <button type="button" className="btn primary" onClick={() => startBlockExam(accessibleCases, DEMO_EXAM_TITLE, { instantFeedback: true })}>Demoyu başlat</button>
             </section>
           ) : null}
           <HomeCommandCenter
-            mode={mode}
-            onChangeMode={setMode}
-            stats={sessionStats}
-            leaderboardEntries={leaderboardEntries}
-            wrongAnswers={visibleWrongAnswers}
-            onStartExam={() => startBlockExam(accessibleCases, isDemoUser ? DEMO_EXAM_TITLE : 'Genel klinik blok sınavı')}
-            onOpenTusQuestionModule={handleStartTusGeneratorModule}
-            totalCases={accessibleCases.length}
-            totalBranches={visibleBranches.length}
-            examCount={examHistory.length}
+            name={isDemoUser ? '' : currentUser.name}
+            progress={progress}
+            goal={prefs.dailyGoal}
+            examDays={examDays}
+            branches={visibleBranches}
+            cases={accessibleCases}
+            solvedIds={solvedCaseIdSet}
+            dueCount={dueCount}
+            wrongCount={visibleWrongAnswers.length}
+            lastCase={lastCase}
+            onStartReview={startReview}
+            onOpenReview={openReview}
+            onOpenCase={openWrongCase}
+            onOpenExam={openExamBuilder}
+            onStartAdaptive={startAdaptiveExam}
+            onSelectBranch={handleSelectBranch}
+            onPreloadBranch={loadCasePlayer}
           />
-          <DeferredHomeSection
-            id="wrong-answers-section"
-            className="study-review-anchor section-anchor"
-            minHeight={620}
-            idleDelay={520}
-          >
-            <Suspense fallback={null}>
-              <StudyReviewHub
-                wrongAnswers={visibleWrongAnswers}
-                onOpenCase={openWrongCase}
-                onRemoveCase={removeWrongAnswer}
-                onClearAll={clearWrongAnswers}
-                onOpenPearlStudy={openPearlStudy}
-                onOpenAllWrongAnswers={openAllWrongAnswers}
-              />
-            </Suspense>
-          </DeferredHomeSection>
-          <DeferredHomeSection
-            id="branches"
-            className="branch-selector branch-selector-deferred-shell"
-            minHeight={940}
-            idleDelay={1050}
-          >
-            <BranchSelector
-              branches={visibleBranches}
-              cases={accessibleCases}
-              onSelectBranch={handleSelectBranch}
-              launchingBranchId={null}
-              isTransitioning={false}
-              onPreloadBranch={loadCasePlayer}
-            />
-          </DeferredHomeSection>
-        </section>
+        </>
       )}
+      </ErrorBoundary>
+      </div>
+      {searchOpen ? (
+        <Suspense fallback={null}>
+          <SearchPalette
+            cases={accessibleCases}
+            branches={visibleBranches}
+            pages={[...navItems, { id: 'profile', label: 'Profil', icon: 'User', onClick: () => openProfile() }, { id: 'settings', label: 'Ayarlar', icon: 'Settings', onClick: () => openProfile('settings') }, { id: 'focus', label: 'Odak sayacı', icon: 'Timer', onClick: () => openSidePage('tools', 'focus') }]}
+            onClose={() => setSearchOpen(false)}
+            onOpenCase={openWrongCase}
+            onOpenBranch={handleSelectBranch}
+            onOpenTool={(tab, item) => openSidePage('tools', tab, item)}
+          />
+        </Suspense>
+      ) : null}
+      {toolsTab ? (
+        <Suspense fallback={null}>
+          <StudyTools
+            initialTab={toolsTab}
+            onClose={closeTools}
+            cases={accessibleCases}
+            branches={visibleBranches}
+            solvedIds={solvedCaseIdSet}
+            onOpenCase={openWrongCase}
+          />
+        </Suspense>
+      ) : null}
     </main>
   );
 }

@@ -1,66 +1,50 @@
-import { IconBadge } from './ui.jsx';
+import { useState } from 'react';
+import { keepUnits } from '../utils/units.js';
 
-function formatDuration(totalSeconds = 0) {
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = Math.floor(totalSeconds % 60).toString().padStart(2, '0');
-  return `${minutes} dk ${seconds} sn`;
-}
+const VIEWS = [['all', 'Hepsi'], ['wrong', 'Yanlışlar'], ['blank', 'Boşlar']];
+const stateOf = (item) => (item.isCorrect ? 'correct' : item.selected ? 'wrong' : 'blank');
+const duration = (total = 0) => `${Math.floor(total / 60)} dk ${Math.floor(total % 60)} sn`;
 
-function ExamResults({ result, onRestart, onHome }) {
+function ExamResults({ result, onRestart, onHome, onOpenCase }) {
+  const [view, setView] = useState('all');
+  const blank = result.review.filter((item) => stateOf(item) === 'blank').length;
+  const wrong = result.total - result.correct - blank;
+  // TUS'ta dört yanlış bir doğruyu götürür.
+  const net = Math.max(0, result.correct - wrong / 4);
+  const rows = result.review.map((item, index) => ({ ...item, number: index + 1, state: stateOf(item) })).filter((item) => view === 'all' || item.state === view);
+
   return (
-    <section className="page-shell exam-results-shell">
-      <section className="exam-results-card card-surface">
-        <div className="exam-results-head">
-          <div>
-            <span className="label-text accent">Blok sınav raporu</span>
-            <h1>{result.title}</h1>
-          </div>
-          <div className="exam-results-actions">
-            <button type="button" className="btn btn-primary" onClick={onRestart}>Yeni blok oluştur</button>
-            <button type="button" className="btn btn-secondary" onClick={onHome}>Ana ekrana dön</button>
-          </div>
-        </div>
-
-        <div className="exam-results-metrics">
-          <div><IconBadge icon="Trophy" tone="warning" size="sm" /><span>Toplam puan</span><strong>{result.score}</strong></div>
-          <div><IconBadge icon="CheckCircle" tone="success" size="sm" /><span>Doğru / toplam</span><strong>{result.correct}/{result.total}</strong></div>
-          <div><IconBadge icon="Target" tone="teal" size="sm" /><span>Doğruluk oranı</span><strong>%{result.accuracy}</strong></div>
-          <div><IconBadge icon="Timer" tone="blue" size="sm" /><span>Kullanılan süre</span><strong>{formatDuration(result.timeUsedSeconds)}</strong></div>
-        </div>
-
-        <div className="exam-results-grid">
-          <section className="exam-results-panel">
-            <h3>Branş bazlı performans</h3>
-            <div className="results-breakdown-list">
-              {result.branchBreakdown.map((item) => (
-                <div key={item.branchId} className="results-breakdown-row">
-                  <div>
-                    <strong>{item.branchName}</strong>
-                    <small>{item.correct}/{item.total} doğru</small>
-                  </div>
-                  <span>%{item.accuracy}</span>
+    <section className="page exam-results" aria-label="Sınav sonucu">
+      <header className="page-head">
+        <h1>{result.title}: {net.toLocaleString('tr-TR', { maximumFractionDigits: 2 })} net</h1>
+        <div className="head-actions"><button type="button" className="btn primary" onClick={onRestart}>Yeni sınav oluştur</button></div>
+      </header>
+      <p className="result-line"><span data-state="correct">{result.correct} doğru</span><span data-state="wrong">{wrong} yanlış</span><span data-state="blank">{blank} boş</span><span>{duration(result.timeUsedSeconds)}</span></p>
+      <div className="results-grid">
+        <section className="sheet">
+          <header className="sheet-head"><h2>Yanıt kâğıdın</h2>
+            <div className="switch" role="group" aria-label="Yanıtları süz">{VIEWS.map(([id, label]) => <button key={id} type="button" aria-pressed={view === id} onClick={() => setView(id)}>{label}</button>)}</div>
+          </header>
+          <ol className="answers">
+            {rows.map((item) => (
+              <li key={item.caseId} data-state={item.state}>
+                <span className="bubble">{item.number}</span>
+                <div>
+                  <strong>{item.title}</strong>
+                  {item.state === 'wrong' ? <p>Yanıtın: {keepUnits(item.selected)}</p> : null}
+                  <p>{item.state === 'correct' ? 'Doğru yanıtladın: ' : 'Doğrusu: '}{keepUnits(item.correctAnswer)}</p>
+                  {onOpenCase ? <button type="button" className="link exam-review-open" onClick={() => onOpenCase(item.caseId)}>Açıklamasını gör</button> : null}
                 </div>
-              ))}
-            </div>
-          </section>
-
-          <section className="exam-results-panel">
-            <h3>Olgu bazlı yanıt özeti</h3>
-            <div className="results-question-list">
-              {result.review.map((item, index) => (
-                <div key={item.caseId} className={item.isCorrect ? 'results-question-row correct' : 'results-question-row wrong'}>
-                  <div>
-                    <small>Soru {index + 1} · {item.branchName}</small>
-                    <strong>{item.title}</strong>
-                    <p>Seçilen: {item.selected || 'Yanıtlanmadı'} · Doğru tanı: {item.correctAnswer}</p>
-                  </div>
-                  <span>{item.isCorrect ? 'Doğru' : 'Yanlış'}</span>
-                </div>
-              ))}
-            </div>
-          </section>
-        </div>
-      </section>
+              </li>
+            ))}
+          </ol>
+          {!rows.length ? <p className="empty">Bu grupta soru yok.</p> : null}
+        </section>
+        <section className="sheet">
+          <h2>Branşlara göre</h2>
+          <ul className="branch-scores">{result.branchBreakdown.map((item) => <li key={item.branchId}><span>{item.branchName}</span><b>{item.correct} / {item.total}</b></li>)}</ul>
+        </section>
+      </div>
     </section>
   );
 }

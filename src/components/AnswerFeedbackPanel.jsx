@@ -1,8 +1,8 @@
-import { Icon, IconBadge } from './ui.jsx';
+import { keepUnits } from '../utils/units.js';
 import GlossaryText from './GlossaryTooltip.jsx';
-import { formatAppearedYears, resolveExamSignal } from '../utils/examMeta.js';
+import StagedFeedback from './StagedFeedback.jsx';
+import { resolveExamSignal } from '../utils/examMeta.js';
 import { feedbackDuplicationGate } from '../utils/feedbackDuplicationGate.js';
-import './tusPearlCards.css';
 
 const MAX_EVIDENCE_ITEMS = Number.POSITIVE_INFINITY;
 const MAX_PEARL_ITEMS = Number.POSITIVE_INFINITY;
@@ -720,17 +720,6 @@ function buildOptionComparisons(clinicalCase, selectedOption, evidenceChain = []
   });
 }
 
-function buildTusSpotFocusedComparisons(optionComparisons = [], selectedOption = '', isCorrect = false) {
-  if (isCorrect) return [];
-  const selectedCard = optionComparisons.find((item) => item.isSelected || item.option === selectedOption);
-  const correctCard = optionComparisons.find((item) => item.status === 'correct');
-  return [selectedCard, correctCard]
-    .filter(Boolean)
-    .filter((item, index, list) => list.findIndex((entry) => entry.option === item.option) === index)
-    .slice(0, 2);
-}
-
-
 function getTusSpotOptions(clinicalCase = {}) {
   const diagnosisOptions = Array.isArray(clinicalCase.diagnosis?.options) ? clinicalCase.diagnosis.options : [];
   if (diagnosisOptions.length) return diagnosisOptions.map(itemText).filter(Boolean);
@@ -845,11 +834,6 @@ function decorateTusSpotSelectedExplanation(clinicalCase = {}, row = {}, isCorre
   return text;
 }
 
-function decorateTusSpotCorrectExplanation(clinicalCase = {}, row = {}) {
-  const text = removeMetaLanguage(row?.explanation || '');
-  return text;
-}
-
 function buildTusSpotScienceText(clinicalCase = {}, whyCorrect = '') {
   const feedback = getFeedback(clinicalCase);
   const evidenceTexts = Array.isArray(clinicalCase.evidenceChain)
@@ -866,371 +850,138 @@ function buildTusSpotScienceText(clinicalCase = {}, whyCorrect = '') {
   ], 12, 2600);
 }
 
-function groupSentencesForTusSpotScience(sentences = []) {
-  const clean = sentences.map((sentence) => ensureSentence(sentence)).filter(Boolean);
-  if (clean.length <= 2) return [{ title: 'Temel mantık', text: clean.join(' ') }];
+// Veride onlarca soruda aynen tekrar eden, bilgi içermeyen kalıp cümleler.
+const FILLER_SENTENCE = /^(?:Bu soru\b.*(?:ölçer|amaçlar|hedefler|sınar|değerlendirir)|Kısa teorik bilgi, mekanizma|Kökte istenen)/iu;
+const isFiller = (text) => FILLER_SENTENCE.test(String(text).trim());
 
-  const firstBlockSize = clean.length >= 6 ? 2 : 1;
-  const secondBlockSize = clean.length >= 5 ? 2 : 1;
-  const blocks = [
-    { title: 'Temel mantık', sentences: clean.slice(0, firstBlockSize) },
-    { title: 'Klinik sonuç', sentences: clean.slice(firstBlockSize, firstBlockSize + secondBlockSize) },
-    { title: 'Ayırıcı ayrım', sentences: clean.slice(firstBlockSize + secondBlockSize) },
-  ]
-    .map((block) => ({ title: block.title, text: block.sentences.join(' ') }))
-    .filter((block) => normalizeText(block.text));
-
-  return blocks.length ? blocks : [{ title: 'Temel mantık', text: clean.join(' ') }];
+const LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
+const EVIDENCE_PREVIEW = 4;
+function Copy({ text, enabled, maxTerms = 6 }) {
+  return <GlossaryText text={ensureSentence(text)} enabled={enabled} revealMode="postAnswer" maxTerms={maxTerms} />;
 }
 
-function buildTusSpotScienceBlocks(scienceText = '') {
-  const sentences = splitIntoSentences(scienceText);
-  if (!sentences.length) return [];
-  return groupSentencesForTusSpotScience(sentences);
-}
-
-function TusSpotDetailedFeedback({ clinicalCase, selectedOption, isCorrect, whyCorrect, whyWrong, pearl, children, glossaryEnabled = true }) {
-  const rows = buildTusSpotDetailedRows(clinicalCase, selectedOption);
-  const selectedText = resolveTusSpotOptionText(clinicalCase, selectedOption);
-  const correctText = pickTusSpotCorrectOption(clinicalCase);
-  const selectedRow = rows.find((row) => normalizeForCompare(row.option) === normalizeForCompare(selectedText));
-  const correctRow = rows.find((row) => row.status === 'correct') || rows.find((row) => normalizeForCompare(row.option) === normalizeForCompare(correctText));
-  const selectedExplanation = decorateTusSpotSelectedExplanation(clinicalCase, selectedRow, isCorrect) || whyWrong;
-  const correctExplanation = decorateTusSpotCorrectExplanation(clinicalCase, correctRow) || whyCorrect;
-  const scienceText = buildTusSpotScienceText(clinicalCase, whyCorrect);
-  const scienceBlocks = buildTusSpotScienceBlocks(scienceText);
+function EvidenceItem({ item, enabled }) {
   return (
-    <div className={`feedback answer-feedback-panel ${isCorrect ? 'success' : 'danger'} answer-feedback-panel-pro tus-spot-detailed-feedback-panel tus-spot-detailed-feedback-panel-v246`} aria-live="polite">
-      <div className="tus-spot-detailed-feedback-shell tus-spot-detailed-feedback-shell-v246">
-        <div className={`tus-spot-feedback-choice-grid tus-spot-feedback-choice-grid-v246 ${isCorrect ? 'single' : ''}`.trim()}>
-          <article className={`tus-spot-feedback-choice-card ${isCorrect ? 'is-correct' : 'is-selected-wrong'}`.trim()}>
-            <span className="tus-spot-choice-kicker">Seçimin</span>
-            <strong><GlossaryText text={selectedText || 'Seçim bulunamadı'} enabled={glossaryEnabled} /></strong>
-            <p><GlossaryText text={ensureSentence(selectedExplanation || 'Seçilen seçenek için açıklama bulunamadı.')} enabled={glossaryEnabled} /></p>
-          </article>
-
-          {!isCorrect ? (
-            <article className="tus-spot-feedback-choice-card is-correct">
-              <span className="tus-spot-choice-kicker">Doğru cevap</span>
-              <strong><GlossaryText text={correctText || 'Doğru cevap bulunamadı'} enabled={glossaryEnabled} /></strong>
-              <p><GlossaryText text={ensureSentence(correctExplanation || 'Doğru seçenek için açıklama bulunamadı.')} enabled={glossaryEnabled} /></p>
-            </article>
-          ) : null}
-        </div>
-
-        {scienceBlocks.length ? (
-          <section className="tus-spot-feedback-section-card tus-spot-feedback-science-card tus-spot-feedback-science-card-v246 tus-spot-feedback-science-card-v249">
-            <header>
-              <h4>Mekanizma ve sınav mantığı</h4>
-            </header>
-            <div className="tus-spot-science-flow-v249">
-              {scienceBlocks.map((block, index) => (
-                <article className="tus-spot-science-item-v249" key={`${block.title}-${index}`}>
-                  <span className="tus-spot-science-step-v249">{block.title}</span>
-                  <p><GlossaryText text={block.text} enabled={glossaryEnabled} /></p>
-                </article>
-              ))}
-            </div>
-            {pearl ? (
-              <div className="tus-spot-feedback-pearl-card tus-spot-feedback-pearl-card-v246">
-                <div className="tus-spot-pearl-icon"><Icon name="Sparkles" size={15} /></div>
-                <div>
-                  <span>TUS ipucu</span>
-                  <p className="tus-spot-feedback-pearl-text-v402">{ensureSentence(pearl)}</p>
-                </div>
-              </div>
-            ) : null}
-          </section>
-        ) : null}
-
-        <section className="tus-spot-feedback-section-card tus-spot-feedback-options-card tus-spot-feedback-options-card-v246">
-          <header>
-            <h4>Seçenekleri nasıl elemeliydin?</h4>
-          </header>
-          <div className="tus-spot-feedback-option-list">
-            {rows.map((row) => (
-              <article
-                className={`tus-spot-feedback-option-row ${row.status === 'correct' ? 'is-correct' : 'is-wrong'} ${row.isSelected ? 'is-selected' : ''}`.trim()}
-                key={`${row.letter}-${row.option}`}
-              >
-                <div className="tus-spot-feedback-option-head">
-                  <b>{row.letter}</b>
-                  <strong><GlossaryText text={row.option} enabled={glossaryEnabled} /></strong>
-                  {row.isSelected ? <em>Seçimin</em> : null}
-                  {row.status === 'correct' ? <em className="correct">Doğru cevap</em> : null}
-                </div>
-                <p><GlossaryText text={ensureSentence(row.explanation)} enabled={glossaryEnabled} revealMode="postAnswer" maxTerms={6} /></p>
-              </article>
-            ))}
-          </div>
-        </section>
-      </div>
-
-      {children ? <div className="answer-feedback-actions tus-spot-feedback-actions">{children}</div> : null}
-    </div>
+    <li>
+      <p><Copy text={item.text} enabled={enabled} /></p>
+    </li>
   );
 }
 
-function FeedbackSection({ icon, tone = 'blue', eyebrow, title, children, className = '', minimal = false }) {
-  const shouldRenderHead = !minimal && (icon || eyebrow || title);
+function OptionReview({ rows, enabled }) {
+  if (!rows.length) return null;
   return (
-    <section className={`feedback-card ${minimal ? 'feedback-card-minimal' : ''} ${className}`.trim()}>
-      {shouldRenderHead ? (
-        <header className="feedback-card-head">
-          {icon ? <IconBadge icon={icon} tone={tone} size="sm" /> : null}
-          <div>
-            {eyebrow ? <span>{eyebrow}</span> : null}
-            {title ? <h4>{title}</h4> : null}
-          </div>
-        </header>
-      ) : null}
-      {children}
+    <section>
+      <h3>Diğer seçenekler</h3>
+      <ul className="kq-review">
+        {rows.map((row) => (
+          <li key={row.option} data-state={row.status === 'correct' ? 'correct' : row.isSelected ? 'wrong' : 'other'}>
+            <span className="bubble">{row.letter}</span>
+            <div>
+              <strong>{keepUnits(row.option)}</strong>
+              {row.explanation ? <p><Copy text={row.explanation} enabled={enabled} /></p> : null}
+            </div>
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }
 
-
-function ExamNoteFeedback({ signal, glossaryEnabled = true }) {
-  if (!signal?.hasContent) return null;
-  const yearsLabel = formatAppearedYears(signal);
-  const metaChips = [
-    yearsLabel || '',
-    signal.appearanceCount > 1 && !yearsLabel ? `${signal.appearanceCount} kez sorulmuş` : '',
-    signal.isPastQuestionDerived && !yearsLabel ? 'Çıkmış bilgi' : '',
-  ].filter(Boolean);
-  const keyPoints = Array.isArray(signal.keyPoints) ? signal.keyPoints.slice(0, 4) : [];
-  const keywordChips = Array.isArray(signal.keywords) ? signal.keywords.slice(0, 3) : [];
-
-  return (
-    <FeedbackSection icon="Sparkles" tone="accent" eyebrow="TUS ipucu" title="Kısa sınav notu" className="tus-spot-signal-feedback exam-note-feedback-card spot-note-card">
-      <div className="exam-note-content-stack">
-        {metaChips.length ? (
-          <div className="exam-note-meta-row" aria-label="Sınav geçmişi">
-            {metaChips.slice(0, 2).map((chip) => <span className="exam-signal-chip past keyword-badge" key={chip}>{chip}</span>)}
-          </div>
-        ) : null}
-        {signal.spotPearl ? (
-          <p className="exam-signal-pearl exam-note-pearl spot-note-copy">
-            <span className="spot-note-label">Spot bilgi:</span> {signal.spotPearl}
-          </p>
-        ) : null}
-        {keyPoints.length ? (
-          <div className="spot-note-insight-list" aria-label="Kritik ipuçları">
-            <span className="spot-note-list-title">Kritik ipuçları</span>
-            <ul>
-              {keyPoints.map((point, index) => <li key={`${point}-${index}`}>{point}</li>)}
-            </ul>
-          </div>
-        ) : null}
-        {keywordChips.length ? (
-          <div className="exam-signal-keywords exam-note-keywords keyword-badge-row" aria-label="Kısa anahtarlar">
-            {keywordChips.map((keyword) => <span className="keyword-badge" key={keyword}>{keyword}</span>)}
-          </div>
-        ) : null}
-        {signal.examTrap ? <p className="exam-signal-trap exam-note-trap"><strong>Sık tuzak:</strong> {signal.examTrap}</p> : null}
-      </div>
-    </FeedbackSection>
-  );
+// Geri bildirim her soru türünde aynı sırayı izler:
+// sonuç, neden, (yanlışsa) senin seçimin, sınav notu, kanıtlar, seçenekler.
+function AnswerFeedbackPanel(props) {
+  return props.clinicalCase.staged ? <StagedFeedback {...props} /> : <StandardFeedback {...props} />;
 }
 
-function ReasoningCard({ reasoningText, isCorrect = true, glossaryEnabled = true, minimal = false }) {
-  return (
-    <FeedbackSection
-      icon={minimal ? null : (isCorrect ? 'Brain' : 'AlertTriangle')}
-      tone={isCorrect ? 'blue' : 'warning'}
-      eyebrow={minimal ? '' : 'Klinik/Bilimsel gerekçe'}
-      title={minimal ? '' : (isCorrect ? 'Gerekçe' : '')}
-      className={`reasoning-evidence-card clinical-reasoning-card ${minimal ? 'minimal-reasoning-card' : ''}`.trim()}
-      minimal={minimal}
-    >
-      <p className="feedback-body-copy"><GlossaryText text={ensureSentence(reasoningText)} enabled={glossaryEnabled} revealMode="postAnswer" maxTerms={7} /></p>
-    </FeedbackSection>
-  );
-}
-
-
-function TusTipCard({ pearl, glossaryEnabled = true, minimal = false }) {
-  if (!pearl) return null;
-  return (
-    <FeedbackSection
-      icon={minimal ? null : 'Sparkles'}
-      tone="accent"
-      eyebrow={minimal ? '' : 'TUS ipucu'}
-      title={minimal ? '' : 'Karar cümlesi'}
-      className={`tus-single-line-tip-card ${minimal ? 'minimal-tip-card' : ''}`.trim()}
-      minimal={minimal}
-    >
-      <p className="feedback-body-copy tus-single-line-tip"><GlossaryText text={ensureSentence(pearl)} enabled={glossaryEnabled} revealMode="postAnswer" maxTerms={6} /></p>
-    </FeedbackSection>
-  );
-}
-
-
-function shouldShowEvidenceTitle(title = '') {
-  const normalized = String(title)
-    .trim()
-    .replace(/[.:;]+$/u, '')
-    .toLocaleLowerCase('tr-TR');
-
-  if (!normalized) return false;
-  return !new Set([
-    'klinik ipucu',
-    'ipucu',
-    'bulgu',
-    'kanıt',
-    'kanıt noktası',
-    'olgu ipucu',
-    'klinik bulgu',
-  ]).has(normalized);
-}
-
-function EvidenceChainCard({ evidenceChain, glossaryEnabled = true, minimal = false }) {
-  if (!evidenceChain.length) return null;
-  return (
-    <FeedbackSection
-      icon={minimal ? null : 'ClipboardList'}
-      tone="teal"
-      eyebrow={minimal ? '' : 'Kanıt zinciri'}
-      title={minimal ? '' : ''}
-      className={`evidence-chain-card ${minimal ? 'minimal-evidence-card' : ''}`.trim()}
-      minimal={minimal}
-    >
-      <ol className={`evidence-chain-list evidence-chain-list-pro ${minimal ? 'minimal-evidence-list' : ''}`.trim()}>
-        {evidenceChain.map((item, index) => (
-          <li key={`${item.title}-${item.text}-${index}`}>
-            <b>{index + 1}</b>
-            <div className="evidence-chain-copy">
-              {!minimal && shouldShowEvidenceTitle(item.title) ? <strong><GlossaryText text={item.title} enabled={glossaryEnabled} /></strong> : null}
-              <p><GlossaryText text={ensureSentence(item.text)} enabled={glossaryEnabled} revealMode="postAnswer" maxTerms={6} /></p>
-            </div>
-          </li>
-        ))}
-      </ol>
-    </FeedbackSection>
-  );
-}
-
-function ClinicalPearlsList({ pearls, glossaryEnabled = true }) {
-  if (!pearls.length) return null;
-  return (
-    <FeedbackSection icon="Sparkles" tone="accent" eyebrow="Sınav notu" title="" className="clinical-pearls-card">
-      <div className="clinical-pearl-list">
-        {pearls.map((pearl, index) => (
-          <div className="clinical-pearl-item clinical-pearl-item-pro" key={`${pearl.label}-${pearl.text}-${index}`}>
-            <span aria-hidden="true" />
-            <p><GlossaryText text={ensureSentence(pearl.text)} enabled={glossaryEnabled} /></p>
-          </div>
-        ))}
-      </div>
-    </FeedbackSection>
-  );
-}
-
-function OptionComparisonCard({ comparisons, glossaryEnabled = true, isSpotCase = false, minimal = false }) {
-  if (!comparisons.length) return null;
-  const comparisonCountClass = `option-comparison-count-${Math.min(comparisons.length, 6)}`;
-  return (
-    <FeedbackSection
-      icon={minimal ? null : 'Target'}
-      tone="warning"
-      eyebrow={minimal ? '' : 'Seçenek karşılaştırması'}
-      title={minimal ? '' : ''}
-      className={`option-comparison-card differential-comparison-card ${minimal ? 'minimal-option-comparison-card' : ''}`.trim()}
-      minimal={minimal}
-    >
-      <div className={`option-comparison-list ${comparisonCountClass} ${minimal ? 'minimal-option-comparison-list' : ''}`.trim()}>
-        {comparisons.map((item, index) => (
-          <article className={`option-comparison-item ${item.status} ${item.isSelected ? 'selected-option' : ''} ${minimal ? 'minimal-option-card' : ''}`.trim()} key={`${item.option}-${index}`}>
-            <div className={`option-comparison-head ${minimal ? 'minimal' : ''}`.trim()}>
-              {minimal ? (item.status === 'correct' ? <div className="option-comparison-kicker">Doğru cevap</div> : item.isSelected ? <div className="option-comparison-kicker">Seçimin</div> : null) : <span className={`option-comparison-status ${item.status}`}>{item.status === 'correct' ? 'Doğru' : item.isSelected ? 'Seçimin' : 'Alternatif'}</span>}
-              <strong><GlossaryText text={item.option} enabled={glossaryEnabled} /></strong>
-            </div>
-            <p><GlossaryText text={ensureSentence(item.explanation)} enabled={glossaryEnabled} /></p>
-          </article>
-        ))}
-      </div>
-    </FeedbackSection>
-  );
-}
-
-function FeedbackManagementCard({ managementSteps, glossaryEnabled = true, clinicalCase }) {
-  if (!managementSteps.length) return null;
-  const isBasic = BASIC_SCIENCE_BRANCHES.has(clinicalCase?.branchId) && clinicalCase?.caseType !== 'spot';
-  return (
-    <FeedbackSection icon="Timer" tone="warning" eyebrow={isBasic ? 'Yaklaşım' : 'Yönetim'} title={isBasic ? 'Mekanistik yaklaşım notu' : 'İlk yönetim basamağı'} className="feedback-management-card">
-      <div className="management-action-list">
-        {managementSteps.map((step, index) => (
-          <div className="management-action-item management-action-item-pro" key={`${step.title}-${step.text}-${index}`}>
-            <b>{index + 1}</b>
-            <p><strong><GlossaryText text={step.title} enabled={glossaryEnabled} /></strong>{' '}<GlossaryText text={ensureSentence(step.text)} enabled={glossaryEnabled} revealMode="postAnswer" maxTerms={6} /></p>
-          </div>
-        ))}
-      </div>
-    </FeedbackSection>
-  );
-}
-
-function AnswerFeedbackPanel({
-  clinicalCase,
-  selected,
-  isCorrect,
-  children,
-  hardMode = false,
-}) {
-  const selectedDiagnosis = selected;
-  const whyCorrect = deriveWhyCorrect(clinicalCase);
-  const evidenceChain = deriveEvidenceChain(clinicalCase);
-  const optionComparisons = buildOptionComparisons(clinicalCase, selectedDiagnosis, evidenceChain);
-  const selectedComparison = optionComparisons.find((item) => item.option === selectedDiagnosis);
-  const whyWrong = deriveWhyWrong(clinicalCase, selectedDiagnosis, selectedComparison);
-  const reasoningText = whyCorrect;
-  const rawPearls = derivePearls(clinicalCase);
+function StandardFeedback({ clinicalCase, selected, isCorrect, hardMode = false, optionOrder = [] }) {
+  const enabled = !hardMode;
+  const isSpot = clinicalCase.caseType === 'spot' || clinicalCase.branchId === 'tus-spot-olgular';
+  const correct = clinicalCase.diagnosis?.correct || '';
+  const letterOf = (option) => {
+    const order = optionOrder.length ? optionOrder : clinicalCase.diagnosis?.options || [];
+    return LETTERS[order.findIndex((item) => normalizeForCompare(item) === normalizeForCompare(option))] || '';
+  };
+  const reasoning = deriveWhyCorrect(clinicalCase);
+  const evidenceChain = isSpot ? [] : deriveEvidenceChain(clinicalCase);
+  const comparisons = isSpot ? buildTusSpotDetailedRows(clinicalCase, selected) : buildOptionComparisons(clinicalCase, selected, evidenceChain);
+  const notesByOption = clinicalCase.optionNotes || {};
+  const rows = comparisons.map((row) => ({ ...row, explanation: notesByOption[row.option] || row.explanation, letter: letterOf(row.option) })).sort((first, second) => first.letter.localeCompare(second.letter));
+  const selectedRow = rows.find((row) => row.isSelected);
+  const correctRow = rows.find((row) => row.status === 'correct');
+  const why = isSpot ? (correctRow?.explanation || reasoning) : reasoning;
+  let whyWrong = '';
+  if (!isCorrect) {
+    whyWrong = notesByOption[selected] || (isSpot
+      ? decorateTusSpotSelectedExplanation(clinicalCase, selectedRow, isCorrect)
+      : deriveWhyWrong(clinicalCase, selected, comparisons.find((row) => row.option === selected)));
+  }
   const managementSteps = deriveManagementSteps(clinicalCase);
-  const glossaryEnabled = !hardMode;
-  const isSpotCase = clinicalCase.caseType === 'spot' || clinicalCase.branchId === 'tus-spot-olgular';
-  const dedupedFeedback = feedbackDuplicationGate({
+  const { signal, pearls } = feedbackDuplicationGate({
     signal: resolveExamSignal(clinicalCase),
-    pearls: rawPearls,
-    reasoningText,
+    pearls: derivePearls(clinicalCase),
+    reasoningText: reasoning,
     evidenceChain,
     managementSteps,
-    correctAnswer: clinicalCase.diagnosis?.correct || '',
+    correctAnswer: correct,
   });
-  const examSignal = dedupedFeedback.signal;
-  const pearls = dedupedFeedback.pearls;
-  const shouldRenderPearls = pearls.length && (!isSpotCase || !examSignal.hasContent);
-  const isTusSpot = clinicalCase.branchId === 'tus-spot-olgular' || clinicalCase.caseType === 'spot';
-  const singleLinePearl = deriveSingleLinePearl(clinicalCase, reasoningText);
-  const tusSpotFocusedComparisons = buildTusSpotFocusedComparisons(optionComparisons, selectedDiagnosis, isCorrect);
-
-  if (isTusSpot) {
-    return (
-      <TusSpotDetailedFeedback
-        clinicalCase={clinicalCase}
-        selectedOption={selectedDiagnosis}
-        isCorrect={isCorrect}
-        whyCorrect={whyCorrect}
-        whyWrong={whyWrong}
-        pearl={singleLinePearl}
-        glossaryEnabled={glossaryEnabled}
-      >
-        {children}
-      </TusSpotDetailedFeedback>
-    );
-  }
+  const scienceSentences = isSpot ? splitIntoSentences(buildTusSpotScienceText(clinicalCase, reasoning)).filter((sentence) => !isFiller(sentence)) : [];
+  const key = scienceSentences.find((sentence) => /^TUS açısından ayırıcı nokta:/iu.test(sentence));
+  const keyNote = key ? key.replace(/^TUS açısından ayırıcı nokta:\s*/iu, '').replace(/^./u, (letter) => letter.toLocaleUpperCase('tr-TR')) : '';
+  const spotPearl = isSpot ? splitIntoSentences(deriveSingleLinePearl(clinicalCase, reasoning)).filter((sentence) => !isFiller(sentence)).join(' ') : '';
+  const notes = unique([keyNote, ...(isSpot ? [spotPearl] : pearls.map((pearl) => pearl.text)), signal?.spotPearl, ...(signal?.keyPoints || [])].filter((note) => note && !isFiller(note)));
+  const alreadyShown = normalizeForCompare([why, whyWrong, ...notes].join(' '));
+  const mechanism = unique(scienceSentences.filter((sentence) => sentence !== key && !alreadyShown.includes(normalizeForCompare(sentence))));
+  // Yukarıda açıklanan seçenek aşağıda ikinci kez yazılmaz.
+  const reviewRows = rows.filter((row) => !(row.isSelected && whyWrong) && row.status !== 'correct');
 
   return (
-    <div className={`feedback answer-feedback-panel ${isCorrect ? 'success' : 'danger'} answer-feedback-panel-pro answer-feedback-panel-v393`} aria-live="polite">
-      <div className="answer-feedback-grid answer-feedback-grid-pro">
-        <ReasoningCard reasoningText={reasoningText} isCorrect={isCorrect} glossaryEnabled={glossaryEnabled} />
-        <ExamNoteFeedback signal={examSignal} glossaryEnabled={glossaryEnabled} />
-        <EvidenceChainCard evidenceChain={evidenceChain} glossaryEnabled={glossaryEnabled} />
-        {shouldRenderPearls ? <ClinicalPearlsList pearls={pearls} glossaryEnabled={glossaryEnabled} /> : null}
-        <FeedbackManagementCard managementSteps={managementSteps} glossaryEnabled={glossaryEnabled} clinicalCase={clinicalCase} />
-        <OptionComparisonCard comparisons={optionComparisons} glossaryEnabled={glossaryEnabled} isSpotCase={isSpotCase} />
-      </div>
+    <div className="kq-feedback" data-correct={isCorrect} aria-live="polite">
+      <p className="kq-verdict" tabIndex={-1}>{isCorrect ? 'Doğru' : `Yanlış, doğrusu ${letterOf(correct)}`}</p>
 
-      {children ? <div className="answer-feedback-actions">{children}</div> : null}
+      <section>
+        <h3>Neden {letterOf(correct)}?</h3>
+        <p><Copy text={why} enabled={enabled} maxTerms={7} /></p>
+      </section>
+
+      {whyWrong ? (
+        <section>
+          <h3>Neden {letterOf(selected)} değil?</h3>
+          <p><Copy text={whyWrong} enabled={enabled} /></p>
+        </section>
+      ) : null}
+
+      {notes.length ? (
+        <section className="kq-note">
+          <h3>Sınav notu</h3>
+          {notes.map((note) => <p key={note}><Copy text={note} enabled={enabled} /></p>)}
+          {signal?.examTrap ? <p><b>Sık tuzak:</b> {signal.examTrap}</p> : null}
+        </section>
+      ) : null}
+
+      {mechanism.length ? <section><h3>Mekanizma</h3><p><Copy text={mechanism.join(' ')} enabled={enabled} maxTerms={8} /></p></section> : null}
+
+      {evidenceChain.length ? (
+        <section>
+          <h3>Vakadaki ipuçları</h3>
+          <ol className="kq-evidence">{evidenceChain.slice(0, EVIDENCE_PREVIEW).map((item) => <EvidenceItem key={`${item.title}-${item.text}`} item={item} enabled={enabled} />)}</ol>
+          {evidenceChain.length > EVIDENCE_PREVIEW ? (
+            <details>
+              <summary>{evidenceChain.length - EVIDENCE_PREVIEW} ipucu daha</summary>
+              <ol className="kq-evidence" start={EVIDENCE_PREVIEW + 1}>{evidenceChain.slice(EVIDENCE_PREVIEW).map((item) => <EvidenceItem key={`${item.title}-${item.text}`} item={item} enabled={enabled} />)}</ol>
+            </details>
+          ) : null}
+        </section>
+      ) : null}
+
+      {managementSteps.length ? (
+        <section>
+          <h3>{BASIC_SCIENCE_BRANCHES.has(clinicalCase?.branchId) ? 'Yaklaşım' : 'Sonraki adım'}</h3>
+          <ol className="kq-evidence">{managementSteps.map((step) => <EvidenceItem key={`${step.title}-${step.text}`} item={step} enabled={enabled} />)}</ol>
+        </section>
+      ) : null}
+
+      <OptionReview rows={reviewRows} enabled={enabled} />
     </div>
   );
 }
