@@ -105,6 +105,13 @@ function DiagnosisQuiz({
     if (!submitted || !justAnsweredRef.current) return;
     justAnsweredRef.current = false;
     const verdict = rootRef.current?.querySelector('.kq-verdict, .kq-saved');
+    if (verdict && matchMedia('(max-width: 760px)').matches) {
+      verdict.focus({ preventScroll: true });
+      const showResult = () => verdict.scrollIntoView({ block: 'start', behavior: 'instant' });
+      showResult();
+      const frame = requestAnimationFrame(showResult);
+      return () => cancelAnimationFrame(frame);
+    }
     verdict?.focus({ preventScroll: true });
     reveal(verdict, { keep: rootRef.current?.querySelector('.answer-option[data-state="correct"], .answer-option[data-state="wrong"]'), extra: 130 });
   }, [submitted]);

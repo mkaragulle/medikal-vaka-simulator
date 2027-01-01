@@ -45,7 +45,7 @@ function SearchPalette({ cases, branches, pages, onClose, onOpenCase, onOpenBran
   return (
     <dialog ref={ref} className="palette" aria-label="Ara" onClose={onClose} onMouseDown={(event) => { if (event.target === ref.current) onClose(); }}>
       <div className="palette-in">
-        <label className="palette-box"><Icon name="Search" size={21} /><input type="search" value={query} onChange={(event) => { setQuery(event.target.value); setIndex(0); }} onKeyDown={onKeyDown} placeholder="Vaka, branş, hesaplayıcı veya lab değeri ara" aria-label="Uygulamada ara" role="combobox" aria-expanded="true" aria-controls="palette-list" autoComplete="off" autoFocus /></label>
+        <label className="palette-box"><Icon name="Search" size={21} /><input type="search" value={query} onChange={(event) => { setQuery(event.target.value); setIndex(0); }} onKeyDown={onKeyDown} placeholder="Vaka veya araç ara" aria-label="Uygulamada ara" role="combobox" aria-expanded="true" aria-controls="palette-list" autoComplete="off" autoFocus /></label>
         <div className="palette-list" id="palette-list" role="listbox" aria-label="Sonuçlar">
           {groups.map(([title, rows]) => (
             <div key={title} role="group" aria-label={title}>

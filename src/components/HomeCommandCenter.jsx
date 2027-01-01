@@ -42,7 +42,7 @@ function HomeCommandCenter({ name, progress, goal, examDays, branches, cases, so
   // En gerekli iş başta: önce zamanı gelen tekrar, yoksa kalınan vaka.
   const steps = [
     ['BookOpen', lastCase ? 'Kaldığın vakaya dön' : 'İlk vakanı çöz', lastCase?.title || 'Öyküyü oku, tetkik iste, yanıtla', () => onOpenCase((lastCase || cases[0]).id)],
-    ['Target', 'Bana göre 10 soru', 'Yanlışların ve zayıf branşlarından, 15 dakika', onStartAdaptive],
+    ['Target', solvedIds.size ? 'Bana göre 10 soru' : 'Seviyeni ölç', solvedIds.size ? 'Yanlışların ve zayıf branşlarından, 15 dakika' : '10 soru · 15 dakika', onStartAdaptive],
     dueCount ? ['RotateCcw', `${dueCount} soruyu tekrar et`, 'Zamanı geldi', onStartReview]
       : wrongCount ? ['RotateCcw', 'Yanlışlarına bak', `${wrongCount} soru birikti`, onOpenReview]
         : ['Stopwatch', 'Sınavını kendin kur', 'Branş, zorluk, soru sayısı ve süre', onOpenExam],

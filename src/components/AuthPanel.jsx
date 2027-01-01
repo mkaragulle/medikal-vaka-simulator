@@ -7,7 +7,7 @@ function Field({ label, children }) {
   return <label className="field"><span>{label}</span>{children}</label>;
 }
 
-function AuthPanel({ onLogin, onRegister, onGoogleLogin, onDemoStart, demoCaseCount = 5, theme, onToggleTheme }) {
+function AuthPanel({ onLogin, onRegister, onGoogleLogin, onDemoStart, demoCaseCount = 20, theme, onToggleTheme }) {
   const [mode, setMode] = useState('login');
   const [form, setForm] = useState({ name: '', email: '', password: '', confirmPassword: '' });
   const [message, setMessage] = useState(null);
@@ -15,13 +15,16 @@ function AuthPanel({ onLogin, onRegister, onGoogleLogin, onDemoStart, demoCaseCo
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
   const [picked, setPicked] = useState(null);
+  const [timed, setTimed] = useState(false);
   const isRegister = mode === 'register';
 
   const bind = (field) => ({ value: form[field], onChange: (event) => { setForm((current) => ({ ...current, [field]: event.target.value })); setMessage(null); } });
   const run = async (key, action, failure) => {
     setMessage(null);
     setBusy(key);
-    const result = await action();
+    let result;
+    try { result = await action(); }
+    catch { result = { ok: false, message: 'Bağlantını kontrol edip tekrar dene.' }; }
     setBusy('');
     if (!result?.ok) setMessage(result?.message || failure);
   };
@@ -34,12 +37,19 @@ function AuthPanel({ onLogin, onRegister, onGoogleLogin, onDemoStart, demoCaseCo
     <div className="auth">
       <header className="auth-bar">
         <span className="brand"><BrandMark title="" size={30} /><strong>KlinikIQ</strong></span>
+        <button type="button" className="link jump-login signin-shortcut" onClick={() => { const form = document.getElementById("giris"); form.scrollIntoView(); form.querySelector("input")?.focus({preventScroll:true}); }}>Giriş yap ↓</button>
         <button type="button" className="icon-btn nav-theme-toggle" onClick={onToggleTheme} aria-label={theme === 'dark' ? 'Açık temaya geç' : 'Koyu temaya geç'}><Icon name={theme === 'dark' ? 'Sun' : 'Moon'} /></button>
       </header>
       <div className="auth-body">
-        <section className="auth-intro">
+        <section className="auth-intro trial-first">
           <h1>TUS’a vaka çözerek hazırlan</h1>
           <p>Hastanın öyküsünü oku, tetkikini iste, yanıtını işaretle. Neden doğru ya da yanlış olduğunu hemen gör.</p>
+          <div className="try-study">
+            <button type="button" className="btn primary" disabled={Boolean(busy)} onClick={() => run('demo', () => onDemoStart(timed), 'Demo açılamadı.')}>{demoCaseCount} vakayı çöz</button>
+            <button type="button" className="btn" disabled={Boolean(busy)} onClick={() => run('cards', () => onDemoStart('cards'), 'Kartlar açılamadı.')}>50 hap kartı çalış</button>
+          </div>
+          <label className="check try-clock"><input type="checkbox" checked={timed} onChange={e=>setTimed(e.target.checked)} /> Süre tut · 30 dakika</label>
+          <p className="try-state" role="status">{busy ? 'Hazırlanıyor…' : 'Ücretsiz · Hesap açmadan dene'}</p>
           <div className="auth-sample">
             <p><b>Potasyum 7,1 mmol/L, EKG’de sivri T dalgaları ve geniş QRS.</b> İlk tedavi hangisidir?</p>
             <div role="group" aria-label="Örnek soru">
@@ -53,7 +63,8 @@ function AuthPanel({ onLogin, onRegister, onGoogleLogin, onDemoStart, demoCaseCo
           </div>
         </section>
 
-        <form className="auth-form sheet" onSubmit={submit}>
+
+        <form id="giris" className="auth-form sheet login-second" onSubmit={submit}>
           <div className="switch" role="group" aria-label="Giriş türü">
             <button type="button" aria-pressed={!isRegister} onClick={() => { setMode('login'); setMessage(null); }}>Giriş yap</button>
             <button type="button" aria-pressed={isRegister} onClick={() => { setMode('register'); setMessage(null); }}>Kayıt ol</button>
@@ -73,9 +84,10 @@ function AuthPanel({ onLogin, onRegister, onGoogleLogin, onDemoStart, demoCaseCo
             </div>
           )}
           {message ? <p className="form-error" role="alert">{message}</p> : null}
+          {isRegister && <p className="storage-note">Bu e-posta hesabı ve ilerlemen yalnızca bu tarayıcıda saklanır. Cihaz değiştirirken ayarlardan yedek al.</p>}
           <button className="btn primary wide" type="submit" disabled={Boolean(busy)}>{busy === 'form' ? 'Bekle…' : isRegister ? 'Hesap aç' : 'Giriş yap'}</button>
           <button className="btn wide" type="button" onClick={() => run('google', () => onGoogleLogin?.(), 'Google ile giriş tamamlanamadı.')} disabled={Boolean(busy)}>Google ile devam et</button>
-          <button className="link wide" type="button" onClick={() => run('demo', () => onDemoStart?.(), 'Demo başlatılamadı.')} disabled={Boolean(busy)}>Hesap açmadan {demoCaseCount} vakalık demo ile başla</button>
+
           <p className="auth-note">KlinikIQ eğitim içindir. Gerçek hastada tanı ve tedavi kararı için kullanılmaz.</p>
         </form>
       </div>

@@ -910,6 +910,8 @@ function StandardFeedback({ clinicalCase, selected, isCorrect, hardMode = false,
   const selectedRow = rows.find((row) => row.isSelected);
   const correctRow = rows.find((row) => row.status === 'correct');
   const why = isSpot ? (correctRow?.explanation || reasoning) : reasoning;
+  const lead = String(why || '').match(/^.{40,210}?[.!?](?=\s|$)/u)?.[0] || why;
+  const further = why?.slice(lead?.length).trim();
   let whyWrong = '';
   if (!isCorrect) {
     whyWrong = notesByOption[selected] || (isSpot
@@ -938,10 +940,11 @@ function StandardFeedback({ clinicalCase, selected, isCorrect, hardMode = false,
   return (
     <div className="kq-feedback" data-correct={isCorrect} aria-live="polite">
       <p className="kq-verdict" tabIndex={-1}>{isCorrect ? 'Doğru' : `Yanlış, doğrusu ${letterOf(correct)}`}</p>
+      <strong className="answer-name">{correct}</strong>
 
       <section>
         <h3>Neden {letterOf(correct)}?</h3>
-        <p><Copy text={why} enabled={enabled} maxTerms={7} /></p>
+        <p><Copy text={lead} enabled={enabled} maxTerms={3} /></p>
       </section>
 
       {whyWrong ? (
@@ -951,6 +954,9 @@ function StandardFeedback({ clinicalCase, selected, isCorrect, hardMode = false,
         </section>
       ) : null}
 
+      <details className="learn-more">
+        <summary>Diğer şıklar ve ayrıntılı çözüm</summary>
+        {further && <p>{further}</p>}
       {notes.length ? (
         <section className="kq-note">
           <h3>Sınav notu</h3>
@@ -982,6 +988,7 @@ function StandardFeedback({ clinicalCase, selected, isCorrect, hardMode = false,
       ) : null}
 
       <OptionReview rows={reviewRows} enabled={enabled} />
+      </details>
     </div>
   );
 }

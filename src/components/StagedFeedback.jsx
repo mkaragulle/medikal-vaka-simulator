@@ -66,8 +66,9 @@ export default function StagedFeedback({ clinicalCase, selected, isCorrect, hard
   const handleAnswer = useCallback((correct) => { setAnswered((count) => count + 1); onStepAnswer?.({ clinicalCase, isCorrect: correct }); }, [clinicalCase, onStepAnswer]);
 
   return (
-    <div className="kq-feedback" data-correct={isCorrect} aria-live="polite">
+    <div className="kq-feedback" data-pending={finished ? undefined : "true"} data-correct={isCorrect} aria-live="polite">
       <StepResult options={optionOrder} correct={clinicalCase.diagnosis.correct} selected={selected} notes={clinicalCase.optionNotes} enabled={enabled} clues={clinicalCase.evidenceChain.map((item) => item.text)} />
+      {!finished && <button className="btn primary" type="button" onClick={event => event.currentTarget.parentNode.querySelectorAll(".kq-next-step").item(answered)?.scrollIntoView({ block: 'start' })}>{answered + 2}. karara geç</button>}
       {steps.slice(0, answered + 1).map((step, index) => <NextStep key={step.question} id={clinicalCase.id} step={step} index={index + 2} total={total} enabled={enabled} onAnswer={handleAnswer} />)}
       {finished ? (
         <>
@@ -76,7 +77,7 @@ export default function StagedFeedback({ clinicalCase, selected, isCorrect, hard
             <p><b>Sık hata</b><Copy text={clinicalCase.examTrap} enabled={enabled} /></p>
             <p><b>Yaklaşım ne zaman değişir?</b><Copy text={clinicalCase.whenItChanges} enabled={enabled} /></p>
           </section>
-          {clinicalCase.references.length ? <p className="kq-sources">Kaynak: {clinicalCase.references.map((source, index) => <span key={source.url}>{index ? ', ' : ''}<a href={source.url} target="_blank" rel="noreferrer">{source.title}</a></span>)}</p> : null}
+          {clinicalCase.references.length ? <p className="kq-sources">Kaynak: {clinicalCase.references.map((source, index) => <span key={source.url}>{index ? ', ' : ''}<a href={source.url} target="_blank" rel="noreferrer">{source.title}</a></span>)}</p> : <p className="kq-source-status">Bu vaka için kaynak bağlantısı henüz eklenmedi.</p>}
         </>
       ) : null}
     </div>

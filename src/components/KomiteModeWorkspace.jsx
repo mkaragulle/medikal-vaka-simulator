@@ -2961,7 +2961,6 @@ export default function KomiteModeWorkspace({ currentUser }) {
       {view === 'dashboard' ? (
         <header className="page-head">
           <h1>Komite</h1>
-          <button type="button" className="btn primary" onClick={() => setView('start')}>Ders materyali yükle</button>
         </header>
       ) : null}
 

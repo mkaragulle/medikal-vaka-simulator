@@ -5,7 +5,7 @@ const VIEWS = [['all', 'Hepsi'], ['wrong', 'Yanlışlar'], ['blank', 'Boşlar']]
 const stateOf = (item) => (item.isCorrect ? 'correct' : item.selected ? 'wrong' : 'blank');
 const duration = (total = 0) => `${Math.floor(total / 60)} dk ${Math.floor(total % 60)} sn`;
 
-function ExamResults({ result, onRestart, onHome, onOpenCase }) {
+function ExamResults({ demo = false, result, onRestart, onHome, onOpenCase }) {
   const [view, setView] = useState('all');
   const blank = result.review.filter((item) => stateOf(item) === 'blank').length;
   const wrong = result.total - result.correct - blank;
@@ -17,9 +17,13 @@ function ExamResults({ result, onRestart, onHome, onOpenCase }) {
     <section className="page exam-results" aria-label="Sınav sonucu">
       <header className="page-head">
         <h1>{result.title}: {net.toLocaleString('tr-TR', { maximumFractionDigits: 2 })} net</h1>
-        <div className="head-actions"><button type="button" className="btn primary" onClick={onRestart}>Yeni sınav oluştur</button></div>
+        <div className="head-actions"><button type="button" className="btn primary" onClick={onRestart}>{demo ? '20 vakayı tekrar çöz' : 'Yeni sınav kur'}</button></div>
       </header>
       <p className="result-line"><span data-state="correct">{result.correct} doğru</span><span data-state="wrong">{wrong} yanlış</span><span data-state="blank">{blank} boş</span><span>{duration(result.timeUsedSeconds)}</span></p>
+      {wrong > 0 && <button type="button" className="btn" onClick={event => {
+        setView('wrong');
+        event.currentTarget.parentElement.querySelector('h2')?.scrollIntoView({ block: 'start' });
+      }}>Yanlışlarımı incele ({wrong})</button>}
       <div className="results-grid">
         <section className="sheet">
           <header className="sheet-head"><h2>Yanıt kâğıdın</h2>

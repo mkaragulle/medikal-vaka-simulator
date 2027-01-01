@@ -284,7 +284,7 @@ export function ToolsPage({ initialTab = 'calc', initialItem, ...rest }) {
     <section className="page page-tools" aria-label="Araçlar">
       <h1>Araçlar</h1>
       <div className="tools-grid">
-        <nav className="list-nav" aria-label="Araçlar">{TABS.map(([id, label, icon]) => <button key={id} type="button" aria-pressed={tab === id} onClick={() => { setTab(id); setItem(undefined); }}><Icon name={icon} size={20} /><span>{label}</span></button>)}</nav>
+        <nav className="list-nav" aria-label="Araçlar">{TABS.map(([id, label, icon]) => <button key={id} type="button" aria-pressed={tab === id} onClick={event => { setTab(id); setItem(undefined); event.currentTarget.scrollIntoView({block:"nearest",inline:"center"}); }}><Icon name={icon} size={20} /><span>{label}</span></button>)}</nav>
         <div className="sheet tools-pane"><ToolPanel tab={tab} item={item} {...rest} />{['focus', 'notes', 'search'].includes(tab) ? null : <p className="tools-note">{DISCLAIMER}</p>}</div>
       </div>
     </section>
