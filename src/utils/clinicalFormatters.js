@@ -316,6 +316,8 @@ export function formatVitalMeasurement(label = '', value = '') {
 
 function canonicalVitalKey(key = '') {
   const normalized = String(key || '')
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replace(/₂/g, '2')
     .toLocaleLowerCase('tr')
     .replace(/ı/g, 'i')
     .replace(/İ/g, 'i')
@@ -329,7 +331,7 @@ function canonicalVitalKey(key = '') {
   if (/^(ta|kan basinci|tansiyon|blood pressure)$/.test(normalized)) return 'TA';
   if (/^(nabiz|pulse|heart rate|kalp hizi)$/.test(normalized)) return 'Nabız';
   if (/^(solunum|solunum sayisi|rr|respiratory rate|respiratory)$/.test(normalized)) return 'Solunum';
-  if (/^(spo2|spo 2|oksijen saturasyonu|oksijen sat)$/.test(normalized)) return 'SpO2';
+  if (/^(spo2|spo 2|sp o2|oksijen saturasyonu|oksijen sat|oxygen saturation)$/.test(normalized)) return 'SpO2';
   if (/^(ates|temperature|temp)$/.test(normalized)) return 'Ateş';
   if (/^(sok indeksi|shock index|shockindex)$/.test(normalized)) return 'Şok indeksi';
   if (/^(perfuzyon|perfuzyon gostergesi|perfuzyon bulgulari|kapiller dolum|capillary refill)$/.test(normalized)) return 'Perfüzyon';

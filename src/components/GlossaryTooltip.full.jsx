@@ -1,5 +1,7 @@
-import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { keepUnits } from '../utils/units.js';
+import { memo, useMemo, useRef } from 'react';
+import { hoverGlossary, leaveGlossary, toggleGlossary, useGlossaryOpenAnchor } from './GlossaryPopover.jsx';
+import { createMatcher } from '../utils/glossaryMatcher.js';
 import {
   getGlossaryAliasVariants,
   getGlossaryTerms,
@@ -20,47 +22,6 @@ const TOOLTIP_BODY_MAX_NESTED_TERMS = 5;
 const TOOLTIP_BODY_MAX_NESTED_DEPTH = Number.POSITIVE_INFINITY;
 const PREANSWER_MAX_TERMS_PER_TEXT = 6; // retained for legacy imports; no longer used to restrict glossary content
 const GLOSSARY_EXPLANATION_MODE = 'fullEducational';
-const VIEWPORT_PADDING = 12;
-const SAFE_TOP_PADDING = 12;
-const TOOLTIP_GAP = 8;
-const MAX_TOOLTIP_WIDTH = 520;
-const TOOLTIP_ROOT_ID = 'klinikiq-tooltip-layer';
-const TOOLTIP_LAYER_Z = 2147483600;
-const GLOSSARY_TOOLTIP_TIMING = Object.freeze({
-  hoverOpenDelay: 240,
-  hoverCloseDelay: 150,
-  nestedHoverOpenDelay: 220,
-  animationDuration: 140,
-});
-
-function getGlossaryHoverOpenDelay(nestingLevel = 0) {
-  return Number(nestingLevel || 0) > 0
-    ? GLOSSARY_TOOLTIP_TIMING.nestedHoverOpenDelay
-    : GLOSSARY_TOOLTIP_TIMING.hoverOpenDelay;
-}
-
-function getPointerType(event) {
-  return event?.pointerType || event?.nativeEvent?.pointerType || '';
-}
-
-function isMousePointer(event) {
-  return getPointerType(event) === 'mouse';
-}
-
-function clearWindowTimer(timerRef) {
-  if (timerRef?.current && typeof window !== 'undefined') {
-    window.clearTimeout(timerRef.current);
-  }
-  if (timerRef) timerRef.current = 0;
-}
-
-const isFiniteNestedDepthLimit = (value) => Number.isFinite(Number(value));
-const hasReachedNestedDepthLimit = (currentDepth = 0, maxDepth = TOOLTIP_BODY_MAX_NESTED_DEPTH) => (
-  isFiniteNestedDepthLimit(maxDepth) && Number(currentDepth || 0) >= Number(maxDepth)
-);
-const canGoDeeperInNestedGlossary = (currentDepth = 0, maxDepth = TOOLTIP_BODY_MAX_NESTED_DEPTH) => !hasReachedNestedDepthLimit(currentDepth, maxDepth);
-
-
 // Turkish medical terms are frequently used with case/possessive suffixes
 // (e.g. "hiperkalemide", "tüberkülozun", "QRS genişlemesinde").
 // The previous exact-boundary matcher only linked the bare lemma and silently
@@ -82,7 +43,6 @@ const TURKISH_SUFFIXES = [
   'sız', 'siz', 'suz', 'süz', 'sal', 'sel', 'ki',
 ];
 
-const TURKISH_SUFFIX_PATTERN = String.raw`['’]?[\p{L}]{1,16}`;
 const TURKISH_SUFFIX_SET = new Set(TURKISH_SUFFIXES.map((suffix) => normalizeGlossaryText(suffix)));
 
 function isLikelyTurkishSuffix(suffix = '') {
@@ -94,15 +54,6 @@ function isLikelyTurkishSuffix(suffix = '') {
 
   // Common stacked forms: plural/possessive + locative/ablative/genitive.
   return /^(?:lar|ler)?(?:i|u|a|e|ya|ye|yi|yu|ni|nu|si|su|da|de|ta|te|dan|den|tan|ten|in|un|nin|nun|nda|nde|ndan|nden|indaki|indeki|undaki|inda|inde|unda|sinda|sinde|sunda|indan|inden|undan|sindan|sinden|sundan|iyla|uyla|yla|yle)$/u.test(normalized);
-}
-
-function escapeRegExp(text = '') {
-  return String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-function clamp(value, min, max) {
-  if (max < min) return min;
-  return Math.min(Math.max(value, min), max);
 }
 
 function isStrictAcronymAlias(alias = '') {
@@ -210,82 +161,6 @@ function resolveGlossaryEntryForMatch(matcher, matchedValue, source, matchStart,
   return selected?.entry || null;
 }
 
-function getViewportSize() {
-  if (typeof window === 'undefined') return { width: 1024, height: 768 };
-  return {
-    width: window.innerWidth || document.documentElement.clientWidth || 1024,
-    height: window.innerHeight || document.documentElement.clientHeight || 768,
-  };
-}
-
-function getTooltipRoot() {
-  if (typeof document === 'undefined') return null;
-  let root = document.getElementById(TOOLTIP_ROOT_ID);
-  if (!root) {
-    root = document.createElement('div');
-    root.id = TOOLTIP_ROOT_ID;
-    root.setAttribute('data-klinikiq-layer', 'tooltip');
-    document.body.appendChild(root);
-  }
-
-  Object.assign(root.style, {
-    position: 'fixed',
-    inset: '0',
-    zIndex: String(TOOLTIP_LAYER_Z),
-    pointerEvents: 'none',
-    overflow: 'visible',
-    contain: 'none',
-    isolation: 'isolate',
-  });
-
-  return root;
-}
-
-function isInsideAnyGlossaryTooltip(node) {
-  if (!node || typeof document === 'undefined') return false;
-  const tooltipRoot = document.getElementById(TOOLTIP_ROOT_ID);
-  if (!tooltipRoot) return false;
-  return tooltipRoot.contains(node);
-}
-
-function getClosestFloatingTooltip(node) {
-  if (!node || typeof node.closest !== 'function') return null;
-  return node.closest('[data-glossary-tooltip-owner]');
-}
-
-function isInsideOwnedFloatingTooltip(node, ownerId) {
-  const floating = getClosestFloatingTooltip(node);
-  return Boolean(floating && ownerId && floating.getAttribute('data-glossary-tooltip-owner') === ownerId);
-}
-
-function getClosestFloatingTooltipLevel(node) {
-  const floating = getClosestFloatingTooltip(node);
-  if (!floating) return null;
-  const raw = floating.getAttribute('data-nesting-level');
-  const level = Number(raw);
-  return Number.isFinite(level) ? level : null;
-}
-
-// Lightweight active-term registry. The previous implementation attached a
-// window event listener for every rendered glossary term; on dense clinical
-// screens this created avoidable main-thread work whenever a tooltip opened.
-// This registry keeps the same sibling-close behavior with one direct close
-// call per nesting level instead of broadcasting to every term on the page.
-const ACTIVE_GLOSSARY_TERM_BY_LEVEL = new Map();
-
-function activateGlossaryTerm(id, nestingLevel, closeFn) {
-  const key = String(Number(nestingLevel || 0));
-  const previous = ACTIVE_GLOSSARY_TERM_BY_LEVEL.get(key);
-  if (previous && previous.id !== id) previous.close?.();
-  ACTIVE_GLOSSARY_TERM_BY_LEVEL.set(key, { id, close: closeFn });
-}
-
-function deactivateGlossaryTerm(id, nestingLevel) {
-  const key = String(Number(nestingLevel || 0));
-  const current = ACTIVE_GLOSSARY_TERM_BY_LEVEL.get(key);
-  if (current?.id === id) ACTIVE_GLOSSARY_TERM_BY_LEVEL.delete(key);
-}
-
 const MATCHER_CACHE = new WeakMap();
 const SPLIT_CACHE = new Map();
 const MAX_SPLIT_CACHE_SIZE = 600;
@@ -348,7 +223,6 @@ function makeMatcher(terms = []) {
     return null;
   }
 
-  const pattern = deduped.map((item) => escapeRegExp(item.alias)).join('|');
   const aliasMap = deduped.reduce((map, item) => {
     const current = map.get(item.normalized) || [];
     current.push(item);
@@ -362,7 +236,7 @@ function makeMatcher(terms = []) {
   });
 
   const matcher = {
-    regex: new RegExp(`(^|[^\\p{L}\\p{N}_])(${pattern})(${TURKISH_SUFFIX_PATTERN})?(?=$|[^\\p{L}\\p{N}_])`, 'giu'),
+    prepare: createMatcher(deduped.map((item) => item.alias)),
     aliasMap,
   };
   MATCHER_CACHE.set(terms, matcher);
@@ -388,16 +262,15 @@ function splitByGlossary(text = '', terms = [], maxTerms = DEFAULT_MAX_TERMS_PER
   const usedTerms = new Set();
   const protectedUnitRanges = getProtectedUnitRanges(source);
   let lastIndex = 0;
+  const next = matcher.prepare(source);
   let match;
 
-  matcher.regex.lastIndex = 0;
-  while ((match = matcher.regex.exec(source)) !== null) {
-    const prefix = match[1] || '';
-    const baseValue = match[2] || '';
-    const suffixValue = match[3] || '';
+  while ((match = next(lastIndex)) !== null) {
+    const baseValue = match.base;
+    const suffixValue = match.suffix;
     const suffixIsValid = suffixValue ? isLikelyTurkishSuffix(suffixValue) : true;
     const visibleValue = `${baseValue}${suffixValue || ''}`;
-    const matchStart = match.index + prefix.length;
+    const matchStart = match.start;
     const baseEnd = matchStart + baseValue.length;
     const fullTermEnd = matchStart + visibleValue.length;
 
@@ -424,271 +297,10 @@ function splitByGlossary(text = '', terms = [], maxTerms = DEFAULT_MAX_TERMS_PER
   return rememberSplitCache(cacheKey, parts.length ? parts : [{ type: 'text', value: source }]);
 }
 
-function getAnchorRect(referenceEl) {
-  const rects = Array.from(referenceEl.getClientRects?.() || []);
-  const visibleRects = rects.filter((rect) => rect.width > 0 && rect.height > 0);
-  if (visibleRects.length) return visibleRects[0];
-  return referenceEl.getBoundingClientRect();
-}
-
-function computeFloatingPosition(referenceEl, floatingEl, nestingLevel = 0) {
-  const viewport = getViewportSize();
-  const reference = getAnchorRect(referenceEl);
-
-  const maxWidth = Math.max(220, Math.min(MAX_TOOLTIP_WIDTH, viewport.width - VIEWPORT_PADDING * 2));
-  const maxViewportHeight = Math.max(120, viewport.height - VIEWPORT_PADDING * 2);
-
-  // Measure the natural tooltip size first. The previous implementation relied
-  // on a static CSS max-height, so tooltips could still extend below flashcard
-  // screens that intentionally do not have page-level scroll.
-  floatingEl.style.maxWidth = `${maxWidth}px`;
-  floatingEl.style.width = 'max-content';
-  floatingEl.style.whiteSpace = 'normal';
-  floatingEl.style.maxHeight = `${maxViewportHeight}px`;
-
-  const measured = floatingEl.getBoundingClientRect();
-  const floatingWidth = Math.min(Math.max(measured.width || 260, 220), maxWidth);
-  const naturalHeight = Math.max(measured.height || 72, 48);
-  const absoluteMaxHeight = Math.min(naturalHeight, maxViewportHeight, 720);
-  const referenceCenterX = reference.left + reference.width / 2;
-  const referenceCenterY = reference.top + reference.height / 2;
-
-  // Nested cards read better when they open laterally if there is room. This
-  // also prevents nested glossary previews in the Hap Bilgi screen from being
-  // pushed below the viewport while keeping the flashcard area scrollbar-free.
-  if (Number(nestingLevel || 0) > 0) {
-    const spaceRight = viewport.width - reference.right - TOOLTIP_GAP - VIEWPORT_PADDING;
-    const spaceLeft = reference.left - TOOLTIP_GAP - VIEWPORT_PADDING;
-    const canUseRight = spaceRight >= Math.min(floatingWidth, 260);
-    const canUseLeft = spaceLeft >= Math.min(floatingWidth, 260);
-
-    if (canUseRight || canUseLeft) {
-      const placement = canUseRight || spaceRight >= spaceLeft ? 'right' : 'left';
-      const maxHeight = Math.max(120, Math.min(absoluteMaxHeight, maxViewportHeight));
-      const left = placement === 'right'
-        ? Math.min(reference.right + TOOLTIP_GAP, viewport.width - floatingWidth - VIEWPORT_PADDING)
-        : Math.max(VIEWPORT_PADDING, reference.left - floatingWidth - TOOLTIP_GAP);
-      const top = clamp(
-        referenceCenterY - Math.min(naturalHeight, maxHeight) / 2,
-        VIEWPORT_PADDING,
-        viewport.height - Math.min(naturalHeight, maxHeight) - VIEWPORT_PADDING,
-      );
-      const arrowY = clamp(referenceCenterY - top, 18, Math.min(naturalHeight, maxHeight) - 18);
-
-      return {
-        left,
-        top,
-        placement,
-        arrowX: placement === 'right' ? 0 : floatingWidth,
-        arrowY,
-        maxWidth,
-        maxHeight,
-      };
-    }
-  }
-
-  const topSpace = Math.max(0, reference.top - SAFE_TOP_PADDING - TOOLTIP_GAP);
-  const bottomSpace = Math.max(0, viewport.height - reference.bottom - VIEWPORT_PADDING - TOOLTIP_GAP);
-  const preferredPlacement = bottomSpace >= Math.min(absoluteMaxHeight, 240) || bottomSpace >= topSpace
-    ? 'bottom'
-    : 'top';
-  const availableOnPreferredSide = preferredPlacement === 'bottom' ? bottomSpace : topSpace;
-  const availableOnOtherSide = preferredPlacement === 'bottom' ? topSpace : bottomSpace;
-  const placement = availableOnPreferredSide >= Math.min(absoluteMaxHeight, 140) || availableOnPreferredSide >= availableOnOtherSide
-    ? preferredPlacement
-    : preferredPlacement === 'bottom' ? 'top' : 'bottom';
-  const availableHeight = Math.max(0, placement === 'bottom' ? bottomSpace : topSpace);
-  const maxHeight = Math.max(120, Math.min(absoluteMaxHeight, Math.max(availableHeight, 120), maxViewportHeight));
-  const effectiveHeight = Math.min(naturalHeight, maxHeight);
-
-  const desiredLeft = referenceCenterX - floatingWidth / 2;
-  const left = clamp(
-    desiredLeft,
-    VIEWPORT_PADDING,
-    viewport.width - floatingWidth - VIEWPORT_PADDING,
-  );
-
-  const rawTop = placement === 'top'
-    ? reference.top - effectiveHeight - TOOLTIP_GAP
-    : reference.bottom + TOOLTIP_GAP;
-
-  const top = clamp(rawTop, VIEWPORT_PADDING, viewport.height - effectiveHeight - VIEWPORT_PADDING);
-  const arrowX = clamp(referenceCenterX - left, 18, floatingWidth - 18);
-
-  return {
-    left,
-    top,
-    placement,
-    arrowX,
-    arrowY: placement === 'top' ? effectiveHeight : 0,
-    maxWidth,
-    maxHeight,
-  };
-}
-
-
-function areTooltipPositionsEqual(previous = {}, next = {}) {
-  return previous.placement === next.placement
-    && Math.abs((previous.left || 0) - (next.left || 0)) < 0.5
-    && Math.abs((previous.top || 0) - (next.top || 0)) < 0.5
-    && Math.abs((previous.arrowX || 0) - (next.arrowX || 0)) < 0.5
-    && Math.abs((previous.arrowY || 0) - (next.arrowY || 0)) < 0.5
-    && Math.abs((previous.maxWidth || 0) - (next.maxWidth || 0)) < 0.5
-    && Math.abs((previous.maxHeight || 0) - (next.maxHeight || 0)) < 0.5;
-}
-
-function FloatingTooltip({ id, triggerRef, open, children, onRequestClose, onFloatingEnter, onFloatingLeave, revealMode, nestingLevel = 0 }) {
-  const tooltipRef = useRef(null);
-  const [portalRoot, setPortalRoot] = useState(null);
-  const [position, setPosition] = useState({
-    left: 0,
-    top: 0,
-    placement: 'top',
-    arrowX: 24,
-    arrowY: 24,
-    maxWidth: MAX_TOOLTIP_WIDTH,
-    maxHeight: 520,
-  });
-  const [isPositioned, setIsPositioned] = useState(false);
-
-  useEffect(() => {
-    if (!open) {
-      setIsPositioned(false);
-      return undefined;
-    }
-    setPortalRoot(getTooltipRoot());
-    return undefined;
-  }, [open]);
-
-  const updatePosition = useCallback(() => {
-    const referenceEl = triggerRef.current;
-    const floatingEl = tooltipRef.current;
-    if (!referenceEl || !floatingEl || typeof window === 'undefined') return;
-    const nextPosition = computeFloatingPosition(referenceEl, floatingEl, nestingLevel);
-    setPosition((currentPosition) => (areTooltipPositionsEqual(currentPosition, nextPosition) ? currentPosition : nextPosition));
-    setIsPositioned(true);
-  }, [triggerRef, nestingLevel]);
-
-  useLayoutEffect(() => {
-    if (!open || !portalRoot) return undefined;
-    setIsPositioned(false);
-    updatePosition();
-    const frameOne = window.requestAnimationFrame(updatePosition);
-    const frameTwo = window.requestAnimationFrame(updatePosition);
-    return () => {
-      window.cancelAnimationFrame(frameOne);
-      window.cancelAnimationFrame(frameTwo);
-    };
-  }, [children, open, portalRoot, updatePosition]);
-
-  useEffect(() => {
-    if (!open || typeof document === 'undefined') return undefined;
-
-    let viewportFrame = 0;
-    const schedulePositionUpdate = () => {
-      if (viewportFrame) return;
-      viewportFrame = window.requestAnimationFrame(() => {
-        viewportFrame = 0;
-        updatePosition();
-      });
-    };
-    const handleScroll = (event) => {
-      const target = event?.target;
-      const floatingEl = tooltipRef.current;
-
-      // Internal tooltip/toolbox scrolling must not close the glossary popover.
-      // The scroll listener is registered on window in capture mode, so scrolls
-      // from the card body arrive here before React handlers can stop them.
-      if (target && target !== window && target !== document) {
-        if (floatingEl?.contains(target) || isInsideAnyGlossaryTooltip(target)) return;
-      }
-
-      onRequestClose?.();
-    };
-    const handleResize = () => schedulePositionUpdate();
-    const handlePointerDown = (event) => {
-      const referenceEl = triggerRef.current;
-      const floatingEl = tooltipRef.current;
-      // Nested glossary cards are rendered as sibling portals. A click inside any
-      // glossary tooltip must not close the parent tooltip; otherwise nested
-      // term previews disappear as soon as the child card is clicked or focused.
-      if (referenceEl?.contains(event.target) || floatingEl?.contains(event.target) || isInsideAnyGlossaryTooltip(event.target)) return;
-      onRequestClose?.();
-    };
-    const handleKey = (event) => {
-      if (event.key === 'Escape') onRequestClose?.();
-    };
-
-    window.addEventListener('resize', handleResize, { passive: true });
-    window.addEventListener('scroll', handleScroll, true);
-    document.addEventListener('pointerdown', handlePointerDown, true);
-    document.addEventListener('keydown', handleKey);
-
-    return () => {
-      window.removeEventListener('resize', handleResize);
-      window.removeEventListener('scroll', handleScroll, true);
-      document.removeEventListener('pointerdown', handlePointerDown, true);
-      document.removeEventListener('keydown', handleKey);
-      if (viewportFrame) window.cancelAnimationFrame(viewportFrame);
-    };
-  }, [open, onRequestClose, triggerRef, updatePosition]);
-
-  if (!open || !portalRoot) return null;
-
-  return createPortal(
-    <span
-      id={id}
-      ref={tooltipRef}
-      className="glossary-tooltip floating-glossary-tooltip smart-glossary-popover"
-      role="tooltip"
-      data-placement={position.placement}
-      data-reveal-mode={GLOSSARY_EXPLANATION_MODE}
-      data-nesting-level={nestingLevel}
-      data-glossary-tooltip-owner={id}
-      data-klinikiq-floating-tooltip="true"
-      onPointerEnter={(event) => {
-        if (isMousePointer(event)) onFloatingEnter?.(event);
-      }}
-      onPointerLeave={(event) => {
-        if (isMousePointer(event)) onFloatingLeave?.(event);
-      }}
-      onWheel={(event) => {
-        event.stopPropagation();
-      }}
-      onTouchMove={(event) => {
-        event.stopPropagation();
-      }}
-      style={{
-        position: 'fixed',
-        zIndex: TOOLTIP_LAYER_Z + Math.min(Number(nestingLevel) || 0, 50),
-        maxWidth: `${position.maxWidth}px`,
-        visibility: isPositioned ? 'visible' : 'hidden',
-        '--tooltip-left': `${position.left}px`,
-        '--tooltip-top': `${position.top}px`,
-        '--tooltip-arrow-left': `${position.arrowX}px`,
-        '--tooltip-arrow-top': `${position.arrowY}px`,
-        '--tooltip-max-height': `${position.maxHeight}px`,
-        '--glossary-tooltip-animation-duration': `${GLOSSARY_TOOLTIP_TIMING.animationDuration}ms`,
-      }}
-    >
-      {children}
-    </span>,
-    portalRoot,
-  );
-}
-
 function asList(value) {
   if (!Array.isArray(value)) return [];
   return value.map((item) => String(item || '').trim()).filter(Boolean);
 }
-
-function difficultyLabel(value = '') {
-  const normalized = String(value || '').toLocaleLowerCase('tr');
-  if (normalized.includes('kolay') || normalized === 'easy') return 'Kolay';
-  if (normalized.includes('zor') || normalized === 'hard' || normalized.includes('yüksek')) return 'Zor';
-  return 'Orta';
-}
-
 
 const TURKISH_TERM_LOCALE = 'tr-TR';
 const KNOWN_TOOLTIP_ACRONYMS = new Map([
@@ -734,224 +346,8 @@ function isDuplicateSection(value = '', previousValues = []) {
 }
 
 
-const PREANSWER_LEAKAGE_PATTERNS = [
-  /\b(?:ilk|öncelikli|en uygun|en olası|kesin|klasik|tipik|patognomonik)\s+(?:tedavi|yaklaşım|basamak|tanı|etken|bulgu|ipucu|seçenek|yanıt)\b/iu,
-  /\b(?:düşündürür|destekler|ayırt ettirir|tanı koydurur|tanısını destekler|tedavisi|verilmelidir|uygulanmalıdır|başlanmalıdır)\b/iu,
-  /\b(?:TUS|soru|sınav)\s+(?:ipucu|notu|odağı)\b/iu,
-  /\b(?:varsa|birlikteliği|kombinasyonu)\s+(?:.*?)(?:düşündürür|gösterir|destekler)\b/iu,
-];
-
-function hasPreAnswerLeakageSignal(value = '') {
-  const text = String(value || '');
-  return PREANSWER_LEAKAGE_PATTERNS.some((pattern) => pattern.test(text));
-}
-
-function neutralPreAnswerDefinition(entry = {}) {
-  const category = String(entry.category || '').trim();
-  const term = entry.displayTerm || entry.canonicalTerm || entry.term || 'Bu kavram';
-  const normalizedCategory = category.toLocaleLowerCase('tr');
-
-  if (/ilaç|farmakoloji|antidot|tedavi|ajan|antibiyotik|antikoagülan/.test(normalizedCategory)) {
-    return `${term}, klinik yönetim veya farmakolojik tedavi bağlamında kullanılan tıbbi bir terimdir.`;
-  }
-  if (/hastalık|sendrom|enfeksiyon|patoloji|neoplazi|tümör|kanser/.test(normalizedCategory)) {
-    return `${term}, klinik değerlendirmede tanı ve ayırıcı tanı açısından kullanılan bir hastalık/kavram adıdır.`;
-  }
-  if (/laboratuvar|biyokimya|asit|baz|kan gazı|parametre/.test(normalizedCategory)) {
-    return `${term}, laboratuvar veya fizyolojik yorumlamada kullanılan tıbbi bir parametre/kavramdır.`;
-  }
-  if (/bulgu|semptom|muayene|ekg|görüntüleme/.test(normalizedCategory)) {
-    return `${term}, klinik değerlendirmede anlam taşıyan bir bulgu veya işaret olarak kullanılır.`;
-  }
-  if (/mekanizma|fizyoloji|moleküler|genetik|immünoloji/.test(normalizedCategory)) {
-    return `${term}, hastalık mekanizması veya temel bilim yorumlamasında kullanılan bilimsel bir kavramdır.`;
-  }
-  return `${term}, ilgili bağlamda temel tanımı ve klinik önemiyle açıklanması gereken tıbbi bir kavramdır.`;
-}
-
-function getPreAnswerDefinition(entry = {}) {
-  const raw = entry.preAnswerSafeDefinition || entry.previewDefinition || entry.shortDefinition || entry.definition || '';
-  if (!raw) return neutralPreAnswerDefinition(entry);
-  return hasPreAnswerLeakageSignal(raw) ? neutralPreAnswerDefinition(entry) : raw;
-}
-
-
-function getEntryIdentityKeys(entry = {}) {
-  return Array.from(new Set([
-    entry.id,
-    entry.term,
-    entry.canonicalTerm,
-    entry.displayTerm,
-    entry.normalizedTerm,
-    ...(Array.isArray(entry.aliases) ? entry.aliases : []),
-  ].filter(Boolean).map((item) => normalizeGlossaryText(item))));
-}
-
-function getSafeNestedLabels(entry = {}) {
-  return Array.from(new Set([
-    ...(Array.isArray(entry.safeNestedTerms) ? entry.safeNestedTerms : []),
-    ...(Array.isArray(entry.relatedTerms) ? entry.relatedTerms : []),
-  ].map((item) => String(item || '').trim()).filter(Boolean)));
-}
-
-function isSameGlossaryEntry(a = {}, b = {}) {
-  if (!a || !b) return false;
-  if (a.id && b.id && a.id === b.id) return true;
-  const aTerm = normalizeGlossaryText(a.canonicalTerm || a.displayTerm || a.term || '');
-  const bTerm = normalizeGlossaryText(b.canonicalTerm || b.displayTerm || b.term || '');
-  return Boolean(aTerm && bTerm && aTerm === bTerm);
-}
-
-function isExplicitNestedLabelMatch(candidate = {}, allowedKeys = new Set()) {
-  if (!candidate || !allowedKeys?.size) return false;
-  return getEntryIdentityKeys(candidate).some((key) => allowedKeys.has(key));
-}
-
-function sourceContainsCandidate(sourceNormalized = '', candidate = {}) {
-  if (!sourceNormalized || !candidate) return false;
-  const keys = getEntryIdentityKeys(candidate)
-    .filter((key) => key && key.length >= 4)
-    .sort((a, b) => b.length - a.length);
-  return keys.some((key) => sourceNormalized.includes(key));
-}
-
-function isSafeAutoNestedCandidate(candidate = {}, parent = {}, sourceNormalized = '') {
-  if (!candidate || isSameGlossaryEntry(candidate, parent)) return false;
-  if (candidate.nestedGlossaryAllowed === false) return false;
-  if (candidate.isGenericConcept || candidate.isContextSensitive) return false;
-  const canonical = candidate.canonicalTerm || candidate.displayTerm || candidate.term || '';
-  const wordCount = canonical.trim().split(/\s+/).filter(Boolean).length;
-  const priority = Number(candidate.matchingPriority || 0);
-  if (isGenericStandaloneAlias(canonical) && wordCount < 2) return false;
-  if (wordCount < 2 && priority < 120) return false;
-  return sourceContainsCandidate(sourceNormalized, candidate);
-}
-
-function buildSafeNestedTermPool(parentEntry = {}, allTerms = [], sourceText = '', options = {}) {
-  const {
-    revealMode = 'postAnswer',
-    maxTerms = TOOLTIP_BODY_MAX_NESTED_TERMS,
-    visitedEntryIds = [],
-    currentDepth = 0,
-    maxDepth = TOOLTIP_BODY_MAX_NESTED_DEPTH,
-  } = options || {};
-  if (!parentEntry || !Array.isArray(allTerms) || !allTerms.length) return [];
-  if (hasReachedNestedDepthLimit(currentDepth, maxDepth)) return [];
-
-  // Glossary is a learning layer: answer state must not reduce nested coverage.
-  const labels = getSafeNestedLabels(parentEntry);
-  const allowedKeys = new Set(labels.map((item) => normalizeGlossaryText(item)).filter(Boolean));
-  const sourceNormalized = normalizeGlossaryText(sourceText || '');
-  const selected = [];
-  const selectedKeys = new Set();
-  const visitedKeys = new Set(
-    (Array.isArray(visitedEntryIds) ? visitedEntryIds : [])
-      .map((item) => normalizeGlossaryText(item))
-      .filter(Boolean),
-  );
-
-  const isVisitedCandidate = (candidate = {}) => getEntryIdentityKeys(candidate).some((key) => visitedKeys.has(key));
-
-  const addCandidate = (candidate, explicit = false) => {
-    if (!candidate || isSameGlossaryEntry(candidate, parentEntry)) return;
-    if (isVisitedCandidate(candidate)) return;
-    if (candidate.nestedGlossaryAllowed === false && !explicit) return;
-    const keys = getEntryIdentityKeys(candidate);
-    if (!keys.length || keys.some((key) => selectedKeys.has(key))) return;
-    if (!sourceContainsCandidate(sourceNormalized, candidate)) return;
-    if (!explicit && !isSafeAutoNestedCandidate(candidate, parentEntry, sourceNormalized)) return;
-    if (explicit && (candidate.isGenericConcept || candidate.isContextSensitive)) {
-      const canonical = candidate.canonicalTerm || candidate.displayTerm || candidate.term || '';
-      const wordCount = canonical.trim().split(/\s+/).filter(Boolean).length;
-      // Tooltip/toolbox body mode is stricter than normal text: a one-word
-      // ambiguous/general concept must not be nested unless the entry explicitly
-      // opts into safe standalone nesting. Specific phrases remain allowed.
-      if (wordCount < 2 && candidate.allowNestedStandalone !== true) return;
-      if (wordCount < 2 && isAmbiguousStandaloneAlias(canonical) && candidate.allowNestedStandalone !== true) return;
-    }
-    selected.push(candidate);
-    keys.forEach((key) => selectedKeys.add(key));
-  };
-
-  // 1) Explicit safeNestedTerms / relatedTerms are the safest source of nested links.
-  allTerms.forEach((candidate) => {
-    if (isExplicitNestedLabelMatch(candidate, allowedKeys)) addCandidate(candidate, true);
-  });
-
-  // 2) If the entry has only a sparse relation list, add a few high-priority,
-  // multi-word terms that literally occur in the explanation. This restores
-  // learning coverage without allowing broad standalone words to hijack tooltips.
-  if (selected.length < maxTerms) {
-    [...allTerms]
-      .filter((candidate) => !selectedKeys.has(normalizeGlossaryText(candidate?.id || '')) && !isVisitedCandidate(candidate))
-      .sort((a, b) => {
-        const ap = Number(a?.matchingPriority || 0) + (a?.isMultiWordTerm ? 40 : 0);
-        const bp = Number(b?.matchingPriority || 0) + (b?.isMultiWordTerm ? 40 : 0);
-        return bp - ap;
-      })
-      .forEach((candidate) => {
-        if (selected.length >= maxTerms) return;
-        addCandidate(candidate, false);
-      });
-  }
-
-  return selected.slice(0, maxTerms);
-}
-
 function getEntryStableId(entry = {}) {
   return normalizeGlossaryText(entry.id || entry.canonicalTerm || entry.displayTerm || entry.term || '');
-}
-
-function entryPathContains(path = [], nextEntry = {}) {
-  const nextKeys = new Set(getEntryIdentityKeys(nextEntry));
-  if (!nextKeys.size) return false;
-  return path.some((pathEntry) => getEntryIdentityKeys(pathEntry).some((key) => nextKeys.has(key)));
-}
-
-function GlossaryBreadcrumb({ path = [], onBack, onJump }) {
-  if (!Array.isArray(path) || path.length <= 1) return null;
-  return (
-    <span className="smart-glossary-breadcrumb" aria-label="Terminoloji zinciri">
-      <button
-        type="button"
-        className="smart-glossary-back"
-        onClick={(event) => {
-          event.preventDefault();
-          event.stopPropagation();
-          onBack?.();
-        }}
-        aria-label="Önceki kavrama dön"
-      >
-        ‹
-      </button>
-      <span className="smart-glossary-breadcrumb-list">
-        {path.map((item, index) => {
-          const label = formatGlossaryTooltipTitle(item?.displayTerm || item?.canonicalTerm || item?.term || 'Kavram');
-          const isLast = index === path.length - 1;
-          return (
-            <span className="smart-glossary-breadcrumb-item" key={`${item?.id || label}-${index}`}>
-              {index > 0 ? <span className="smart-glossary-breadcrumb-separator">›</span> : null}
-              {isLast ? (
-                <span className="smart-glossary-breadcrumb-current">{label}</span>
-              ) : (
-                <button
-                  type="button"
-                  className="smart-glossary-breadcrumb-link"
-                  onClick={(event) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    onJump?.(index);
-                  }}
-                >
-                  {label}
-                </button>
-              )}
-            </span>
-          );
-        })}
-      </span>
-    </span>
-  );
 }
 
 function GlossaryCard({
@@ -959,18 +355,11 @@ function GlossaryCard({
   revealMode = 'postAnswer',
   excludedTermKeys = [],
   nestingLevel = 0,
-  maxNestedDepth = TOOLTIP_BODY_MAX_NESTED_DEPTH,
   visitedEntryIds = [],
+  onNavigate,
 }) {
-  const [expanded, setExpanded] = useState(false);
-
-  useEffect(() => {
-    setExpanded(false);
-  }, [entry]);
-
   const currentEntry = entry || {};
   const currentDepth = Math.max(0, Number(nestingLevel || 0));
-  const isPreAnswer = false;
   const previewDefinition = currentEntry.previewDefinition || currentEntry.shortDefinition || currentEntry.definition || '';
   const shortDefinition = currentEntry.shortDefinition || previewDefinition || currentEntry.preAnswerSafeDefinition || '';
   const rawDetailed = currentEntry.postAnswerExpandedExplanation || currentEntry.postAnswerExplanation || currentEntry.detailedExplanation || currentEntry.longDefinition || '';
@@ -1002,40 +391,22 @@ function GlossaryCard({
   const relevance = !isDuplicateSection(rawRelevance, [...baseShownValues, tusPearl, differential, detailed]) ? rawRelevance : '';
   const mechanism = !isDuplicateSection(rawMechanism, [...baseShownValues, tusPearl, differential, detailed, relevance]) ? rawMechanism : '';
 
-  const canExpand = false;
   const showFullEducationalDetail = Boolean(detailed || relevance || mechanism || relatedTerms.length);
-  const nestedSourceText = [shortDefinition, tusPearl, differential, detailed, mechanism, relevance, relatedTerms.join(' ')]
-    .filter(Boolean)
-    .join(' ');
-  const allGlossaryTerms = useMemo(() => getGlossaryTerms(), []);
-  const safeNestedTerms = useMemo(() => buildSafeNestedTermPool(currentEntry, allGlossaryTerms, nestedSourceText, {
-    revealMode,
-    maxTerms: currentEntry.maxNestedChildren || TOOLTIP_BODY_MAX_NESTED_TERMS,
-    visitedEntryIds: pathEntryIds,
-    currentDepth,
-    maxDepth: maxNestedDepth,
-  }), [currentEntry, allGlossaryTerms, nestedSourceText, revealMode, pathEntryIds, currentDepth, maxNestedDepth]);
-  const canUseNestedGlossary = canGoDeeperInNestedGlossary(currentDepth, maxNestedDepth) && safeNestedTerms.length > 0;
-
   const renderGlossaryInline = (value, maxTerms = TOOLTIP_BODY_MAX_NESTED_TERMS) => {
     if (!value) return null;
-    if (!canUseNestedGlossary) return <span className="smart-glossary-plain-inline">{String(value)}</span>;
     return (
       <GlossaryText
         text={String(value)}
         enabled
-        terms={safeNestedTerms}
-        termsMode="only"
         revealMode={revealMode}
         maxTerms={maxTerms}
         excludedTermKeys={blockedKeys}
         nestingLevel={currentDepth + 1}
         contextMode={currentDepth === 0 ? 'tooltip-body' : 'nested-tooltip-body'}
-        maxNestedDepth={maxNestedDepth}
         currentDepth={currentDepth + 1}
         visitedEntryIds={pathEntryIds}
         enableNestedGlossary
-        navigationMode="popover"
+        onTermNavigate={onNavigate}
       />
     );
   };
@@ -1053,7 +424,6 @@ function GlossaryCard({
           <strong className="smart-glossary-title">{cardTitle}</strong>
           {secondaryName && secondaryName !== rawCardTitle && secondaryName !== cardTitle ? <small className="smart-glossary-secondary-name">{secondaryName}</small> : null}
         </span>
-        <span className="smart-glossary-header-actions" aria-hidden="true" />
       </span>
 
       {shortDefinition ? <span className="smart-glossary-definition">{renderGlossaryInline(shortDefinition, 3)}</span> : null}
@@ -1078,182 +448,32 @@ function GlossaryCard({
   );
 }
 
-export function GlossaryTerm({ children, entry = null, definition = '', revealMode = 'postAnswer', excludedTermKeys = [], nestingLevel = 0, contextMode = 'default', navigationMode = 'popover', onTermNavigate = null, maxNestedDepth = TOOLTIP_BODY_MAX_NESTED_DEPTH, currentDepth = 0, visitedEntryIds = [] }) {
-  const [open, setOpen] = useState(false);
-  const triggerRef = useRef(null);
-  const openTimerRef = useRef(0);
-  const closeTimerRef = useRef(0);
-  const wasOpenBeforePointerDownRef = useRef(false);
-  const reactId = useId();
-  const id = useMemo(() => `glossary-${reactId.replace(/:/g, '')}`, [reactId]);
-  const resolvedEntry = entry || { term: String(children || ''), shortDefinition: definition || '' };
-  const description = resolvedEntry.shortDefinition || resolvedEntry.definition || definition || '';
-  const visibleTermLabel = resolvedEntry.displayTerm || resolvedEntry.canonicalTerm || resolvedEntry.term || String(children || '');
-
-  const clearOpenTimer = useCallback(() => {
-    clearWindowTimer(openTimerRef);
-  }, []);
-
-  const clearCloseTimer = useCallback(() => {
-    clearWindowTimer(closeTimerRef);
-  }, []);
-
-  const close = useCallback(() => {
-    clearOpenTimer();
-    clearCloseTimer();
-    deactivateGlossaryTerm(id, nestingLevel);
-    setOpen(false);
-  }, [clearCloseTimer, clearOpenTimer, id, nestingLevel]);
-
-  const openNow = useCallback(() => {
-    clearOpenTimer();
-    clearCloseTimer();
-    activateGlossaryTerm(id, nestingLevel, () => {
-      clearOpenTimer();
-      clearCloseTimer();
-      setOpen(false);
-    });
-    setOpen(true);
-  }, [clearCloseTimer, clearOpenTimer, id, nestingLevel]);
-
-  const scheduleOpenFromHover = useCallback((event) => {
-    if (typeof window === 'undefined' || !isMousePointer(event)) return;
-    clearOpenTimer();
-    clearCloseTimer();
-    openTimerRef.current = window.setTimeout(() => {
-      openTimerRef.current = 0;
-      openNow();
-    }, getGlossaryHoverOpenDelay(nestingLevel));
-  }, [clearCloseTimer, clearOpenTimer, nestingLevel, openNow]);
-
-  const scheduleCloseSoon = useCallback(() => {
-    if (typeof window === 'undefined') {
-      deactivateGlossaryTerm(id, nestingLevel);
-      setOpen(false);
-      return;
-    }
-    clearOpenTimer();
-    clearCloseTimer();
-    closeTimerRef.current = window.setTimeout(() => {
-      closeTimerRef.current = 0;
-      deactivateGlossaryTerm(id, nestingLevel);
-      setOpen(false);
-    }, GLOSSARY_TOOLTIP_TIMING.hoverCloseDelay);
-  }, [clearCloseTimer, clearOpenTimer, id, nestingLevel]);
-
-  const scheduleCloseFromTrigger = useCallback((event) => {
-    clearOpenTimer();
-    const nextTarget = event?.relatedTarget;
-    const triggerEl = triggerRef.current;
-
-    // Keep this term open only when the pointer/focus moves from the trigger
-    // into its own floating card. Moving to another glossary term inside the
-    // same parent tooltip must close this child preview; otherwise sibling
-    // nested tooltips remain stuck on screen.
-    if (nextTarget && (triggerEl?.contains(nextTarget) || isInsideOwnedFloatingTooltip(nextTarget, id))) return;
-    scheduleCloseSoon();
-  }, [clearOpenTimer, id, scheduleCloseSoon]);
-
-  const scheduleCloseFromFloating = useCallback((event) => {
-    const nextTarget = event?.relatedTarget;
-    const triggerEl = triggerRef.current;
-    if (nextTarget && (triggerEl?.contains(nextTarget) || isInsideOwnedFloatingTooltip(nextTarget, id))) return;
-
-    // Parent cards should stay open while the pointer moves from the parent
-    // floating card into a deeper child floating card. The reverse movement
-    // (child -> parent/sibling) should close the child, preventing stale nested
-    // popovers from staying visible.
-    const targetLevel = nextTarget ? getClosestFloatingTooltipLevel(nextTarget) : null;
-    if (targetLevel !== null && targetLevel > Number(nestingLevel || 0)) return;
-
-    scheduleCloseSoon();
-  }, [id, nestingLevel, scheduleCloseSoon]);
-
-  const handleFloatingEnter = useCallback(() => {
-    clearOpenTimer();
-    clearCloseTimer();
-  }, [clearCloseTimer, clearOpenTimer]);
-
-  const toggleByIntentionalAction = useCallback(() => {
-    clearOpenTimer();
-    clearCloseTimer();
-    setOpen((current) => {
-      if (!current) {
-        activateGlossaryTerm(id, nestingLevel, () => {
-          clearOpenTimer();
-          clearCloseTimer();
-          setOpen(false);
-        });
-      } else {
-        deactivateGlossaryTerm(id, nestingLevel);
-      }
-      return !current;
-    });
-  }, [clearCloseTimer, clearOpenTimer, id, nestingLevel]);
-
-  useEffect(() => () => {
-    deactivateGlossaryTerm(id, nestingLevel);
-    clearOpenTimer();
-    clearCloseTimer();
-  }, [clearCloseTimer, clearOpenTimer, id, nestingLevel]);
-
+export function GlossaryTerm({ children, entry = null, revealMode = 'postAnswer', nestingLevel = 0, contextMode = 'default', onTermNavigate = null }) {
+  const ref = useRef(null);
+  const openId = useGlossaryOpenAnchor(ref);
+  const resolvedEntry = entry || { term: String(children || '') };
+  const nested = Boolean(onTermNavigate);
+  const activate = (event) => {
+    // Cümle işaretleme gibi üstteki etkileşimler tetiklenmesin.
+    event.stopPropagation();
+    if (nested) onTermNavigate(resolvedEntry);
+    else toggleGlossary({ entry: resolvedEntry, anchor: ref.current, revealMode, renderCard: GlossaryCard, focus: event.type === 'keydown' });
+  };
   return (
     <span
-      ref={triggerRef}
-      className="glossary-term smart-glossary-term"
+      ref={ref}
+      className="glossary-term"
       tabIndex={0}
       role="button"
-      data-reveal-mode={GLOSSARY_EXPLANATION_MODE}
-      data-glossary-entry-id={resolvedEntry?.id || ''}
-      data-glossary-entry-term={visibleTermLabel}
-      data-cursor="glossary"
       data-nesting-level={nestingLevel}
       data-glossary-context-mode={contextMode}
-      data-hover-open-delay={getGlossaryHoverOpenDelay(nestingLevel)}
-      data-hover-close-delay={GLOSSARY_TOOLTIP_TIMING.hoverCloseDelay}
-      aria-describedby={open ? id : undefined}
-      aria-expanded={open ? 'true' : 'false'}
-      aria-label={`${visibleTermLabel}: ${description}`}
-      onPointerEnter={scheduleOpenFromHover}
-      onPointerLeave={(event) => {
-        if (isMousePointer(event)) scheduleCloseFromTrigger(event);
-      }}
-      onPointerDown={() => {
-        wasOpenBeforePointerDownRef.current = open;
-      }}
-      onFocus={openNow}
-      onBlur={scheduleCloseFromTrigger}
-      onClick={(event) => {
-        event.stopPropagation();
-        if (wasOpenBeforePointerDownRef.current) {
-          close();
-          return;
-        }
-        openNow();
-      }}
-      onKeyDown={(event) => {
-        if (event.key === 'Enter' || event.key === ' ') {
-          event.preventDefault();
-          toggleByIntentionalAction();
-        }
-        if (event.key === 'Escape') close();
-      }}
-    >
-      {children}
-      <FloatingTooltip
-        key={`${resolvedEntry?.id || resolvedEntry?.term || visibleTermLabel}-${revealMode}-${contextMode}`}
-        id={id}
-        triggerRef={triggerRef}
-        open={open}
-        revealMode={revealMode}
-        nestingLevel={nestingLevel}
-        onRequestClose={close}
-        onFloatingEnter={handleFloatingEnter}
-        onFloatingLeave={scheduleCloseFromFloating}
-      >
-        <GlossaryCard entry={resolvedEntry} revealMode={revealMode} excludedTermKeys={excludedTermKeys} nestingLevel={nestingLevel} maxNestedDepth={maxNestedDepth} visitedEntryIds={visitedEntryIds} />
-      </FloatingTooltip>
-    </span>
+      aria-haspopup={nested ? undefined : 'dialog'}
+      aria-expanded={nested ? undefined : openId}
+      onPointerEnter={nested ? undefined : (event) => { if (event.pointerType === 'mouse') hoverGlossary({ entry: resolvedEntry, anchor: ref.current, revealMode, renderCard: GlossaryCard }); }}
+      onPointerLeave={nested ? undefined : (event) => { if (event.pointerType === 'mouse') leaveGlossary(); }}
+      onClick={activate}
+      onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); activate(event); } }}
+    >{children}</span>
   );
 }
 
@@ -1267,7 +487,6 @@ function GlossaryText({
   excludedTermKeys = null,
   nestingLevel = 0,
   contextMode = '',
-  maxNestedDepth = TOOLTIP_BODY_MAX_NESTED_DEPTH,
   currentDepth = 0,
   visitedEntryIds = [],
   enableNestedGlossary = false,
@@ -1275,7 +494,6 @@ function GlossaryText({
   allowedNestedEntryIds = null,
   blockedNestedEntryIds = null,
   strictEntryBinding = true,
-  navigationMode = 'popover',
   onTermNavigate = null,
 }) {
   const excludedKey = Array.isArray(excludedTermKeys)
@@ -1288,7 +506,7 @@ function GlossaryText({
   const sourceText = String(text || '');
   const effectiveContextMode = contextMode || (nestingLevel > 0 ? 'tooltip-body' : (revealMode === 'preAnswer' ? 'case-pre-answer' : 'case-post-answer'));
   const isTooltipBodyMode = effectiveContextMode === 'tooltip-body' || effectiveContextMode === 'nested-tooltip-body';
-  const nestedAllowed = !isTooltipBodyMode || (enableNestedGlossary && canGoDeeperInNestedGlossary(currentDepth, maxNestedDepth));
+  const nestedAllowed = !isTooltipBodyMode || (enableNestedGlossary);
   const shouldParseGlossary = enabled && nestedAllowed && effectiveMaxTerms > 0 && isLikelyGlossaryCandidateText(sourceText);
   const terms = useMemo(() => {
     if (!shouldParseGlossary) return [];
@@ -1315,19 +533,14 @@ function GlossaryText({
           key={`${part.entry?.id || part.entry?.term || 'term'}-${part.value}-${index}`}
           entry={part.entry}
           revealMode={revealMode}
-          excludedTermKeys={excludedTermKeys}
           nestingLevel={nestingLevel}
           contextMode={effectiveContextMode}
-          navigationMode={navigationMode}
           onTermNavigate={onTermNavigate}
-          maxNestedDepth={maxNestedDepth}
-          currentDepth={currentDepth}
-          visitedEntryIds={visitedEntryIds}
         >
-          {part.value}
+          {keepUnits(part.value)}
         </GlossaryTerm>
       ) : (
-        <span className="glossary-plain-segment" key={`${part.value}-${index}`}>{part.value}</span>
+        <span className="glossary-plain-segment" key={`${part.value}-${index}`}>{keepUnits(part.value)}</span>
       ))}
     </span>
   );

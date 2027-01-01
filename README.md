@@ -15,6 +15,19 @@ Lokal geliştirme adresi varsayılan olarak:
 http://localhost:5173
 ```
 
+## İçerik ekleme ve denetim
+
+Yeni vakalar `src/data/staged/` altına yazılır; biçim ve kurallar o klasördeki `README.md` dosyasındadır. Eski vakalardaki düzeltmeler `src/data/caseRevisions.js` içinde vaka kimliğine göre tutulur, silinince özgün metin geri gelir.
+
+```bash
+npm run audit                       # bütün vakaları denetler; hata varsa çıkış kodu 1
+npm run audit -- --list             # bulguları tek tek yazar
+npm run audit -- --rule lab-işareti # tek kural
+npm test                            # birim testleri
+```
+
+Denetim biçim, çelişki ve yineleme yakalar; tıbbi doğruluğu kanıtlamaz. Yayından önce hekim incelemesi gerekir.
+
 ## Build alma
 
 ```bash

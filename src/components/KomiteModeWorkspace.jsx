@@ -22,66 +22,8 @@ const STUDY_TABS = [
 ];
 
 
-function KomiteFormDropdown({ label, value, options = [], onChange, ariaLabel }) {
-  const [open, setOpen] = useState(false);
-  const rootRef = useRef(null);
-  const selectedOption = options.find((option) => String(option.value) === String(value)) || options[0] || null;
-
-  useEffect(() => {
-    if (!open) return undefined;
-    const handlePointerDown = (event) => {
-      if (!rootRef.current?.contains(event.target)) setOpen(false);
-    };
-    const handleKeyDown = (event) => {
-      if (event.key === 'Escape') setOpen(false);
-    };
-    window.addEventListener('pointerdown', handlePointerDown);
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      window.removeEventListener('pointerdown', handlePointerDown);
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [open]);
-
-  return (
-    <div className={`komite-field-card komite-custom-select-field ${open ? 'open' : ''}`.trim()} ref={rootRef}>
-      <span>{label}</span>
-      <button
-        type="button"
-        className="komite-custom-select-trigger"
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        aria-label={ariaLabel || label}
-        onClick={() => setOpen((current) => !current)}
-      >
-        <strong>{selectedOption?.label || 'Seçiniz'}</strong>
-        <span className="komite-custom-select-chevron" aria-hidden="true"><Icon name="ChevronDown" size={16} /></span>
-      </button>
-      {open ? (
-        <div className="komite-custom-select-menu" role="listbox" aria-label={ariaLabel || label}>
-          {options.map((option) => {
-            const active = String(option.value) === String(value);
-            return (
-              <button
-                type="button"
-                key={option.value}
-                className={`komite-custom-select-option ${active ? 'active' : ''}`.trim()}
-                role="option"
-                aria-selected={active}
-                onClick={() => {
-                  onChange?.(option.value);
-                  setOpen(false);
-                }}
-              >
-                <span>{option.label}</span>
-                {active ? <Icon name="CheckCircle" size={16} /> : null}
-              </button>
-            );
-          })}
-        </div>
-      ) : null}
-    </div>
-  );
+function KomiteFormDropdown({ label, value, options = [], onChange }) {
+  return <label className="komite-field-card"><span>{label}</span><select value={value} onChange={(event) => onChange(event.target.value)}>{options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>;
 }
 
 const createId = (prefix = 'id') => {
@@ -1112,7 +1054,7 @@ function LoadingPrimaryButton({ status = 'idle', idleLabel, loadingLabel, onClic
   return (
     <button
       type="button"
-      className={`btn btn-primary komite-loading-primary ${isLoading ? 'is-loading' : ''}`}
+      className={`btn primary komite-loading-primary ${isLoading ? 'is-loading' : ''}`}
       onClick={onClick}
       disabled={isLoading}
       aria-busy={isLoading ? 'true' : 'false'}
@@ -1127,7 +1069,7 @@ function AsyncActionButton({ status = 'idle', idleLabel, loadingLabel, successLa
   const isLoading = status === 'loading';
   const label = status === 'loading' ? loadingLabel : status === 'success' ? successLabel : status === 'error' ? errorLabel : idleLabel;
   return (
-    <button type="button" className={`btn btn-secondary async-action-btn status-${status}`} onClick={onClick} disabled={isLoading}>
+    <button type="button" className={`btn async-action-btn status-${status}`} onClick={onClick} disabled={isLoading}>
       {isLoading ? <span className="komite-spinner" aria-hidden="true" /> : <Icon name={icon} size={16} />}
       <span>{label}</span>
     </button>
@@ -1409,50 +1351,15 @@ function formatFileSize(bytes = 0) {
 }
 
 function KomiteDashboard({ onStart, onOpenMyMaterials, onOpenCards, onOpenReview }) {
-  const cards = [
-    {
-      title: 'Çalışmaya Başla',
-      description: 'Slayt veya not yükle; KlinikIQ materyallerinden ders anlatımı, soru, hap kart ve tekrar akışını gerektiğinde oluştursun.',
-      action: 'Materyal Yükle',
-      icon: 'Sparkles',
-      onClick: onStart,
-      primary: true,
-    },
-    {
-      title: 'Çalıştıklarım',
-      description: 'Yüklediğin dosyaları sınıf, komite ve ders düzeninde daha düzenli şekilde görüntüle.',
-      action: 'Dosyaları Aç',
-      icon: 'ClipboardList',
-      onClick: onOpenMyMaterials,
-    },
-    {
-      title: 'Hap Kartlar',
-      description: 'Kayıtlı kartlarla kısa, hedefli ve dengeli tekrar oturumları başlat.',
-      action: 'Kartları Aç',
-      icon: 'LayeredCards',
-      onClick: onOpenCards,
-    },
-    {
-      title: 'Tekrar Merkezi',
-      description: 'Yanlışlarını, zorlandığın kartları ve tekrar listeni tek ekranda takip et.',
-      action: 'Tekrarları Gör',
-      icon: 'RotateCcw',
-      onClick: onOpenReview,
-    },
+  const rows = [
+    ['Materyal yükle', 'Slayt, PDF ya da notunu ekle; ondan ders anlatımı, soru ve kart hazırlansın.', onStart],
+    ['Materyallerim', 'Yüklediğin dosyalar sınıf, komite ve derse göre.', onOpenMyMaterials],
+    ['Komite kartları', 'Materyallerinden çıkan kartlarla tekrar.', onOpenCards],
+    ['Komite tekrarı', 'Yanlış yaptığın sorular ve zorlandığın kartlar.', onOpenReview],
   ];
-
   return (
-    <section className="komite-dashboard-grid komite-dashboard-grid-v60" aria-label="Komite çalışma alanı">
-      {cards.map((card) => (
-        <button type="button" key={card.title} className={`komite-dashboard-card komite-dashboard-card-v60 ${card.primary ? 'primary' : ''}`} onClick={card.onClick}>
-          <span className="komite-card-icon komite-card-icon-v60"><Icon name={card.icon} size={22} /></span>
-          <span className="komite-dashboard-card-copy komite-dashboard-card-copy-v60">
-            <strong>{card.title}</strong>
-            <p>{card.description}</p>
-          </span>
-          <span className="komite-card-action komite-card-action-v60">{card.action}<Icon name="ArrowRight" size={16} /></span>
-        </button>
-      ))}
+    <section className="sheet" aria-label="Komite çalışma alanı">
+      <ul className="rows">{rows.map(([title, text, onClick]) => <li key={title}><button type="button" className="row-main" onClick={onClick}><strong>{title}</strong><span>{text}</span></button></li>)}</ul>
     </section>
   );
 }
@@ -1553,13 +1460,12 @@ function StartFlow({ onCreate, onCancel }) {
   };
 
   return (
-    <section className="komite-start-flow card-surface komite-upload-redesign">
+    <section className="komite-start-flow sheet komite-upload-redesign">
       <div className="komite-upload-hero">
         <div className="komite-upload-hero-copy">
           <h2>Materyal yükle</h2>
-          <p>Komite materyallerini ekle; çalışma alanı açıldıktan sonra tek parça, scroll edilebilir konu anlatımını Ders Anlatımı sekmesinden oluşturabilirsin. PDF çıktısı indirme seçeneği olarak korunur.</p>
+          <p>Slaytını ya da notunu ekle. Ders anlatımı, sorular ve kartlar bu dosyadan hazırlanır; anlatımı PDF olarak da indirebilirsin.</p>
         </div>
-        <button type="button" className="btn btn-secondary komite-upload-cancel-top" onClick={onCancel}>Vazgeç</button>
       </div>
 
       <form className="komite-start-form komite-start-form-redesign" onSubmit={submit}>
@@ -1607,10 +1513,10 @@ function StartFlow({ onCreate, onCancel }) {
             <div className="komite-file-drop-icon"><Icon name="Notes" size={26} /></div>
             <div className="komite-file-drop-copy">
               <strong>Dosyalarını ekle</strong>
-              <p>PDF, PPTX, DOCX ve TXT dosyalarını sürükle-bırak yapabilir veya dosya seçerek yükleyebilirsin.</p>
+              <p>PDF, PPTX, DOCX ya da TXT. Buraya sürükle veya seç.</p>
               <div className="komite-file-drop-note" role="note">
                 <span className="komite-file-drop-note-icon"><Icon name="Sparkles" size={16} /></span>
-                <span>Aynı komite veya aynı konu başlığındaki dokümanları birlikte yüklemek, KlinikIQ'nun bağlantıları daha doğru kurmasını ve daha tutarlı çıktılar üretmesini sağlar.</span>
+                <span>Aynı konunun dosyalarını birlikte yüklersen anlatım daha bütünlüklü olur.</span>
               </div>
             </div>
             <div className="komite-file-drop-actions">
@@ -1639,9 +1545,9 @@ function StartFlow({ onCreate, onCancel }) {
         </label>
 
         <div className="komite-form-actions komite-upload-footer">
-          <button type="button" className="btn btn-secondary" onClick={onCancel}>Vazgeç</button>
-          <button type="submit" className="btn btn-primary" disabled={isExtracting || (!selectedFiles.length && !form.pastedText.trim())}>
-            <Icon name="Sparkles" /> Ders çalışma alanı oluştur
+          <button type="button" className="btn" onClick={onCancel}>Vazgeç</button>
+          <button type="submit" className="btn primary" disabled={isExtracting || (!selectedFiles.length && !form.pastedText.trim())}>
+            Çalışma alanı oluştur
           </button>
         </div>
       </form>
@@ -1816,7 +1722,7 @@ function CommitteePdfLessonViewer({ lesson = {} }) {
         </div>
         <div className="komite-pdf-stage" data-status={status}>
           {status === 'loading' ? <div className="komite-pdf-loading"><span className="komite-spinner" aria-hidden="true" /> PDF hazırlanıyor…</div> : null}
-          {status === 'error' ? <EmptyState title="PDF görüntülenemedi" text="PDF oluşturuldu ancak görüntüleyici dosyayı açamadı. İndirme bağlantısını deneyebilirsin." action={<a className="btn btn-primary" href={pdfUrl} download="komite-konu-anlatimi.pdf">PDF indir</a>} /> : null}
+          {status === 'error' ? <EmptyState title="PDF görüntülenemedi" text="PDF oluşturuldu ancak görüntüleyici dosyayı açamadı. İndirme bağlantısını deneyebilirsin." action={<a className="btn primary" href={pdfUrl} download="komite-konu-anlatimi.pdf">PDF indir</a>} /> : null}
           <canvas ref={canvasRef} aria-label="Komite Konu anlatımı" />
         </div>
       </main>
@@ -2665,8 +2571,8 @@ function QuestionsView({ material, onGenerate, onAnswer, onToggleQuestionFlag, s
             </div>
           ) : null}
           <div className="komite-question-actions">
-            <button type="button" className={`btn btn-secondary ${active.isDifficult ? 'active' : ''}`} onClick={() => onToggleQuestionFlag(active.id, 'isDifficult')}>Zor</button>
-            <button type="button" className={`btn btn-secondary ${active.isFavorite ? 'active' : ''}`} onClick={() => onToggleQuestionFlag(active.id, 'isFavorite')}>Favori</button>
+            <button type="button" className={`btn ${active.isDifficult ? 'active' : ''}`} onClick={() => onToggleQuestionFlag(active.id, 'isDifficult')}>Zor</button>
+            <button type="button" className={`btn ${active.isFavorite ? 'active' : ''}`} onClick={() => onToggleQuestionFlag(active.id, 'isFavorite')}>Favori</button>
           </div>
         </article>
       ) : null}
@@ -2692,8 +2598,8 @@ function FlashcardsView({ material, onGenerate, onUpdateCard, status = 'idle' })
       <div className="komite-flashcard-head">
         <div><span className="komite-kicker">{deck.deckTitle}</span><h3>{index + 1} / {cards.length}</h3></div>
         <div className="komite-flashcard-nav">
-          <button type="button" className="btn btn-secondary" onClick={() => setIndex(Math.max(0, index - 1))}>Önceki</button>
-          <button type="button" className="btn btn-secondary" onClick={() => setIndex(Math.min(cards.length - 1, index + 1))}>Sonraki</button>
+          <button type="button" className="btn" onClick={() => setIndex(Math.max(0, index - 1))}>Önceki</button>
+          <button type="button" className="btn" onClick={() => setIndex(Math.min(cards.length - 1, index + 1))}>Sonraki</button>
         </div>
       </div>
       <button type="button" className={`komite-flashcard ${flipped ? 'flipped' : ''}`} onClick={() => setFlipped((current) => !current)}>
@@ -2701,10 +2607,10 @@ function FlashcardsView({ material, onGenerate, onUpdateCard, status = 'idle' })
         {flipped ? <><small>Yanıt</small><strong><GlossaryText text={active.back} enabled revealMode="postAnswer" maxTerms={3} /></strong>{active.explanation ? <p><b>Mantık: </b><GlossaryText text={active.explanation} enabled revealMode="postAnswer" maxTerms={3} /></p> : null}{active.examTrap ? <p className="komite-memory-note"><GlossaryText text={active.examTrap} enabled revealMode="postAnswer" maxTerms={3} /></p> : null}</> : <><small>Soru</small><strong><GlossaryText text={active.front} enabled revealMode="preAnswer" maxTerms={3} /></strong><small>Yanıtı görmek için karta tıkla.</small></>}
       </button>
       <div className="komite-card-actions">
-        <button type="button" className="btn btn-secondary" onClick={() => onUpdateCard(active.id, { repeatStatus: 'known', isDifficult: false })}>Biliyorum</button>
-        <button type="button" className="btn btn-secondary" onClick={() => onUpdateCard(active.id, { repeatStatus: 'repeat' })}>Tekrar et</button>
-        <button type="button" className="btn btn-secondary" onClick={() => onUpdateCard(active.id, { isDifficult: !active.isDifficult, repeatStatus: 'repeat' })}>Zor</button>
-        <button type="button" className="btn btn-secondary" onClick={() => onUpdateCard(active.id, { isFavorite: !active.isFavorite })}>Favori</button>
+        <button type="button" className="btn" onClick={() => onUpdateCard(active.id, { repeatStatus: 'known', isDifficult: false })}>Biliyorum</button>
+        <button type="button" className="btn" onClick={() => onUpdateCard(active.id, { repeatStatus: 'repeat' })}>Tekrar et</button>
+        <button type="button" className="btn" onClick={() => onUpdateCard(active.id, { isDifficult: !active.isDifficult, repeatStatus: 'repeat' })}>Zor</button>
+        <button type="button" className="btn" onClick={() => onUpdateCard(active.id, { isFavorite: !active.isFavorite })}>Favori</button>
       </div>
     </div>
   );
@@ -2922,7 +2828,7 @@ function StudyWorkspace({ material, materials, onBack, onPatchMaterial, onOpenMa
   };
 
   return (
-    <section className="komite-workspace card-surface">
+    <section className="komite-workspace sheet">
       <div className="komite-workspace-header komite-workspace-header-clean">
         <button type="button" className="komite-back-link" onClick={onBack} aria-label="Komite ana ekranına dön">
           <span aria-hidden="true">←</span>
@@ -2950,22 +2856,22 @@ function StudyWorkspace({ material, materials, onBack, onPatchMaterial, onOpenMa
 function CardsHub({ materials, onOpenMaterial, onBack }) {
   const decks = materials.filter((material) => material.flashcardDeck?.cards?.length);
   return (
-    <section className="komite-subpage card-surface">
+    <section className="komite-subpage sheet">
       <div className="komite-section-head">
         <div><h2>Hap Kart Kütüphanesi</h2><p>Oluşturduğun kartları sınıf, komite ve materyal düzeyinde düzenli şekilde bul ve çalış.</p></div>
-        <button type="button" className="btn btn-secondary" onClick={onBack}>Ana ekrana dön</button>
+        <button type="button" className="btn" onClick={onBack}>Ana ekrana dön</button>
       </div>
-      {decks.length ? <CardDeckTree materials={decks} onOpenMaterial={onOpenMaterial} /> : <EmptyState title="Henüz kart destesi yok." text="Bir materyal açıp Hap Kartlar sekmesinden kart alanını görüntüleyebilirsin." action={<button type="button" className="btn btn-primary" onClick={onBack}>Materyal seç</button>} />}
+      {decks.length ? <CardDeckTree materials={decks} onOpenMaterial={onOpenMaterial} /> : <EmptyState title="Henüz kart destesi yok." text="Bir materyal açıp Hap Kartlar sekmesinden kart alanını görüntüleyebilirsin." action={<button type="button" className="btn primary" onClick={onBack}>Materyal seç</button>} />}
     </section>
   );
 }
 
 function MyMaterialsPage({ materials, activeMaterialId, onOpenMaterial, onBack, onDeleteMaterial }) {
   return (
-    <section className="komite-subpage card-surface">
+    <section className="komite-subpage sheet">
       <div className="komite-section-head">
         <div><h2>Materyal Kütüphanesi</h2><p>Tıp eğitimin boyunca oluşturduğun dersleri sınıf, komite ve konu başlığı düzeyinde hızlıca bul.</p></div>
-        <button type="button" className="btn btn-secondary" onClick={onBack}>Ana ekrana dön</button>
+        <button type="button" className="btn" onClick={onBack}>Ana ekrana dön</button>
       </div>
       <MaterialTree materials={materials} activeMaterialId={activeMaterialId} onOpenMaterial={onOpenMaterial} onDeleteMaterial={onDeleteMaterial} />
     </section>
@@ -3051,49 +2957,12 @@ export default function KomiteModeWorkspace({ currentUser }) {
   };
 
   return (
-    <section className="page-shell komite-page-shell">
-      {(view === 'dashboard' || view === 'start') ? (
-        <section className="home-hero-v8 home-hero-premium-v10 tus-hero-redesign card-surface" aria-label="KlinikIQ Komite çalışma alanı">
-          <div className="tus-hero-soft-grid" aria-hidden="true" />
-          <div className="tus-hero-dot-field" aria-hidden="true" />
-
-          <div className="home-hero-v10-main tus-hero-main-redesign">
-            <div className="home-hero-copy-v8 home-hero-copy-v10 tus-hero-copy-redesign">
-              <span className="tus-hero-kicker"><Icon name="Trophy" /> Komite Çalışma Alanı</span>
-              <h1 className="home-brand-title-v10 tus-hero-title-redesign">
-                KlinikIQ <span>Komite</span>
-              </h1>
-              <p>
-                Komite materyallerini tek yerde topla; ders anlatımı, soru, hap kart ve tekrar akışını aynı panelde düzenli şekilde takip et.
-              </p>
-              <div className="home-hero-proof-row-v10 tus-hero-proof-redesign" aria-label="Klinik öğrenme özellikleri">
-                <span><Icon name="Brain" /><strong>Ders Anlatımı</strong></span>
-                <span><Icon name="ClipboardCheck" /><strong>Soru Çalışma Alanı</strong></span>
-                <span><Icon name="Sparkles" /><strong>Hap Kartlar</strong></span>
-              </div>
-            </div>
-
-            <aside className="home-action-panel-v10 tus-action-panel-redesign" aria-label="Ana çalışma aksiyonları">
-              <div className="home-actions-v8 home-actions-v10 tus-actions-redesign">
-                <button type="button" className="btn btn-primary tus-primary-action-redesign" onClick={() => setView('start')}>
-                  <span className="tus-action-icon"><Icon name="Sparkles" /></span>
-                  <span>Ders Materyali Yükle</span>
-                  <Icon name="ArrowRight" />
-                </button>
-                <button type="button" className="btn btn-secondary tus-secondary-action-redesign" onClick={() => setView('materials')}>
-                  <span className="tus-action-icon"><Icon name="ClipboardList" /></span>
-                  <span>Tüm Çalıştıklarım</span>
-                  <Icon name="ArrowRight" />
-                </button>
-                <button type="button" className="btn btn-secondary tus-hero-action tus-tus-action-redesign" onClick={() => setView('review')}>
-                  <span className="tus-action-icon"><Icon name="RotateCcw" /></span>
-                  <span>Tekrar Merkezine Git</span>
-                  <Icon name="ArrowRight" />
-                </button>
-              </div>
-            </aside>
-          </div>
-        </section>
+    <section className="page komite">
+      {view === 'dashboard' ? (
+        <header className="page-head">
+          <h1>Komite</h1>
+          <button type="button" className="btn primary" onClick={() => setView('start')}>Ders materyali yükle</button>
+        </header>
       ) : null}
 
       {view === 'dashboard' ? (
@@ -3111,7 +2980,7 @@ export default function KomiteModeWorkspace({ currentUser }) {
       {view === 'start' ? <StartFlow onCreate={createMaterial} onCancel={() => setView('dashboard')} /> : null}
       {view === 'materials' ? <MyMaterialsPage materials={materials} activeMaterialId={activeMaterialId} onOpenMaterial={openMaterial} onDeleteMaterial={deleteMaterial} onBack={() => setView('dashboard')} /> : null}
       {view === 'cards' ? <CardsHub materials={materials} onOpenMaterial={openMaterial} onBack={() => setView('dashboard')} /> : null}
-      {view === 'review' ? <section className="komite-subpage card-surface komite-review-page"><div className="komite-section-head"><div><h2>Materyal odaklı tekrar</h2><p>Yanlış sorularını, zor kartlarını ve favorilerini materyal ağacına bağlı şekilde tekrar et.</p></div><button type="button" className="btn btn-secondary" onClick={() => setView('dashboard')}>Ana ekrana dön</button></div><ReviewCenter materials={materials} activeMaterial={activeMaterial} onOpenMaterial={openMaterial} /></section> : null}
+      {view === 'review' ? <section className="komite-subpage sheet komite-review-page"><div className="komite-section-head"><div><h2>Materyal odaklı tekrar</h2><p>Yanlış sorularını, zor kartlarını ve favorilerini materyal ağacına bağlı şekilde tekrar et.</p></div><button type="button" className="btn" onClick={() => setView('dashboard')}>Ana ekrana dön</button></div><ReviewCenter materials={materials} activeMaterial={activeMaterial} onOpenMaterial={openMaterial} /></section> : null}
       {view === 'workspace' && activeMaterial ? <StudyWorkspace material={activeMaterial} materials={materials} onBack={() => setView('dashboard')} onPatchMaterial={patchMaterial} onOpenMaterial={openMaterial} /> : null}
     </section>
   );

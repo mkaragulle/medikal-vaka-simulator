@@ -126,6 +126,7 @@ export function inferLabStatus(value = '', reference = '', note = '') {
   return note || 'Bilgi';
 }
 function chooseDefault(std, requested = '') { const s = strip(requested); if (/dusuk|azalmis/.test(s)) return std.lowValue || std.normalValue || ''; if (/normal|referans|negatif|beklenen/.test(s)) return std.normalValue || std.lowValue || std.highValue || ''; return std.highValue || std.lowValue || std.normalValue || ''; }
+function hasOwnUnit(text = '') { return /\d/.test(text) && (/%|\d\s*\/|\/\s*[A-Za-zµ]/u.test(text) || /\d\s*(?:mmHg|sn|saniye|fL|pg|ms|dk|U|IU|mIU|µIU|GPL|kPa)(?![\p{L}])/iu.test(text)); }
 function addUnit(value = '', std = null) {
   let text = normalizeLabText(value).replace(/^(\d+(?:\.\d+)?)\.$/, '$1');
   if (!std || !std.unit || !text || /negatif|pozitif|üreme|ureme|saptan|normal|yok|duyarlı|direnç/i.test(text)) return text;
@@ -133,6 +134,8 @@ function addUnit(value = '', std = null) {
   if (std.parameter === 'Trombosit') { const n = parseNumber(text); if (/^\d{1,3}$/.test(text) && n !== null && n < 1000) return `${n}.000/mm³`; }
   if ((std.parameter === 'Nötrofil' || std.parameter === 'Transferrin satürasyonu') && /^\d{1,2}$/.test(text)) return `%${text}`;
   const unitEquivalent = (std.unit === '/mm³' && /\/(?:µL|mm³)/i.test(text)) || (std.unit === 'ng/L' && /ng\/mL/i.test(text)) || (std.unit === 'mEq/L' && /mmol\/L/i.test(text)) || (std.unit === 'mmol/L' && /mEq\/L/i.test(text));
+  // Değerin kendi birimi varsa ikinci bir birim eklenmez.
+  if (hasOwnUnit(text)) return text;
   if (!unitEquivalent && !new RegExp(std.unit.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i').test(text) && /\d/.test(text)) return `${text} ${std.unit}`.trim();
   return text;
 }
@@ -190,7 +193,9 @@ export function normalizeLabResultRow(row = {}, context = {}) {
 
   const std = findLabStandard(parameter || context.label || context.summary || '');
   if (std) { parameter = parameter || std.parameter; const placeholder = !value || /^(yuksek|hafif yuksek|sinirda|dusuk|hafif dusuk|artmis|azalmis)$/i.test(strip(value)); if (placeholder) value = chooseDefault(std, value || note || context.summary || ''); value = addUnit(value, std); if (!reference || reference === '—' || /yaşa göre değişir/i.test(reference)) reference = std.reference;
-    if (reference && std.unit && /\d/.test(reference)) { const refEquivalent = (std.unit === '/mm³' && /\/(?:µL|mm³)/i.test(reference)) || (std.unit === 'ng/L' && /ng\/mL/i.test(reference)) || (std.unit === 'mEq/L' && /mmol\/L/i.test(reference)) || (std.unit === 'mmol/L' && /mEq\/L/i.test(reference)); if (!refEquivalent && !new RegExp(std.unit.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i').test(reference)) reference = `${reference} ${std.unit}`; }
+    if (reference && std.unit && /\d/.test(reference) && !hasOwnUnit(reference)) { const refEquivalent = (std.unit === '/mm³' && /\/(?:µL|mm³)/i.test(reference)) || (std.unit === 'ng/L' && /ng\/mL/i.test(reference)) || (std.unit === 'mEq/L' && /mmol\/L/i.test(reference)) || (std.unit === 'mmol/L' && /mEq\/L/i.test(reference)); if (!refEquivalent && !new RegExp(std.unit.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i').test(reference)) reference = `${reference} ${std.unit}`; }
+    // İdrar mikroskopisine kan sayımı aralığı uygulanmaz.
+    if (/\/\s*hpf/i.test(value) && !/hpf/i.test(reference)) { reference = std.parameter === 'Lökosit' ? '0–5/HPF' : '0–3/HPF'; note = ''; }
     note = inferLabStatus(value, reference, note || value); }
   else { value = normalizeLabUnit(value); reference = normalizeLabUnit(reference) || qualitativeReference(parameter) || reference; note = inferLabStatus(value, reference, note); }
   return { parameter, value, reference, note };

@@ -1,157 +1,99 @@
-import { Icon } from './ui.jsx';
+import { memo, useMemo } from 'react';
+import { Icon, BranchIcon } from './ui.jsx';
+import { dayKey, recentDays, studyStreak } from '../utils/studyProgress.js';
 
-const FALLBACK_TREND_POINTS = 8;
+const GROUPS = [
+  ['Temel bilimler', ['anatomy', 'physiology', 'histology-embryology', 'medical-biochemistry', 'medical-microbiology', 'medical-pathology', 'medical-pharmacology']],
+  ['Klinik bilimler', ['internal-medicine', 'pediatrics', 'general-surgery', 'obstetrics-gynecology', 'minor-rotations']],
+  ['Karma', ['tus-spot-olgular']],
+];
+const R = 54;
+const LENGTH = 2 * Math.PI * R;
 
-function clampNumber(value, fallback = 0) {
-  const numeric = Number(value);
-  return Number.isFinite(numeric) ? numeric : fallback;
+export function GoalRing({ value, goal }) {
+  const share = Math.min(1, value / goal);
+  return (
+    <div className="ring" role="img" aria-label={`Bugün ${value} soru çözdün, hedef ${goal}`}>
+      <svg viewBox="0 0 124 124" aria-hidden="true"><circle cx="62" cy="62" r={R} /><circle cx="62" cy="62" r={R} className="ring-value" strokeDasharray={`${share * LENGTH} ${LENGTH}`} /></svg>
+      <p><b>{value}</b><span>/ {goal} soru</span></p>
+    </div>
+  );
 }
 
-function buildFallbackTrend(stats = {}, metric) {
-  const attempts = Math.max(0, clampNumber(stats.attempts));
-  const value = {
-    attempts,
-    accuracy: clampNumber(stats.accuracy),
-    streak: clampNumber(stats.bestStreak || stats.streak),
-    score: clampNumber(stats.score),
-  }[metric] || 0;
-
-  if (attempts <= 0 || value <= 0) {
-    return Array.from({ length: FALLBACK_TREND_POINTS }, () => 0);
-  }
-
-  return Array.from({ length: FALLBACK_TREND_POINTS }, (_, index) => {
-    const ratio = (index + 1) / FALLBACK_TREND_POINTS;
-    return Math.max(0, Math.round(value * ratio));
-  });
-}
-
-function getMetricTrend(stats = {}, metric) {
-  const trend = Array.isArray(stats.trend) ? stats.trend.slice(-12) : [];
-  if (trend.length >= 2) {
-    const values = trend.map((item, index) => {
-      if (metric === 'attempts') return clampNumber(item.attempts, index + 1);
-      if (metric === 'accuracy') return clampNumber(item.accuracy);
-      if (metric === 'streak') return clampNumber(item.streak);
-      if (metric === 'score') return clampNumber(item.score);
-      return 0;
+function HomeCommandCenter({ name, progress, goal, examDays, branches, cases, solvedIds, dueCount = 0, wrongCount = 0, lastCase, onStartReview, onOpenReview, onOpenCase, onOpenExam, onStartAdaptive, onSelectBranch, onPreloadBranch }) {
+  const byBranch = useMemo(() => {
+    const result = {};
+    cases.forEach((item) => {
+      const row = result[item.branchId] || (result[item.branchId] = { total: 0, solved: 0 });
+      row.total += 1;
+      if (solvedIds.has(item.id)) row.solved += 1;
     });
-    return values.some((value) => value > 0) ? values : buildFallbackTrend(stats, metric);
-  }
-  return buildFallbackTrend(stats, metric);
-}
-
-function TrendSparkline({ values }) {
-  const safeValues = Array.isArray(values) && values.length ? values.map((value) => clampNumber(value)) : [0, 0];
-  const series = safeValues.length === 1 ? [safeValues[0], safeValues[0]] : safeValues;
-  const width = 132;
-  const height = 42;
-  const padding = 4;
-  const min = Math.min(...series);
-  const max = Math.max(...series);
-  const range = max - min || 1;
-  const step = (width - padding * 2) / Math.max(1, series.length - 1);
-  const pointList = series.map((value, index) => {
-    const x = padding + index * step;
-    const y = height - padding - ((value - min) / range) * (height - padding * 2);
-    return `${x.toFixed(1)},${y.toFixed(1)}`;
-  });
-  const points = pointList.join(' ');
-  const last = (pointList[pointList.length - 1] || `${width - padding},${height / 2}`).split(',');
+    return result;
+  }, [cases, solvedIds]);
+  const known = new Set(GROUPS.flatMap((group) => group[1]));
+  const groups = [GROUPS[0], GROUPS[1], [GROUPS[2][0], [...GROUPS[2][1], ...branches.map((branch) => branch.id).filter((id) => !known.has(id))]]]
+    .map(([title, ids]) => [title, ids.map((id) => branches.find((branch) => branch.id === id)).filter(Boolean)])
+    .filter(([, list]) => list.length);
+  const today = progress.days[dayKey()] || 0;
+  const streak = studyStreak(progress);
+  const week = recentDays(progress, 7);
+  const peak = Math.max(goal, ...week.map((day) => day.value));
+  const left = Math.max(0, goal - today);
+  // En gerekli iş başta: önce zamanı gelen tekrar, yoksa kalınan vaka.
+  const steps = [
+    ['BookOpen', lastCase ? 'Kaldığın vakaya dön' : 'İlk vakanı çöz', lastCase?.title || 'Öyküyü oku, tetkik iste, yanıtla', () => onOpenCase((lastCase || cases[0]).id)],
+    ['Target', 'Bana göre 10 soru', 'Yanlışların ve zayıf branşlarından, 15 dakika', onStartAdaptive],
+    dueCount ? ['RotateCcw', `${dueCount} soruyu tekrar et`, 'Zamanı geldi', onStartReview]
+      : wrongCount ? ['RotateCcw', 'Yanlışlarına bak', `${wrongCount} soru birikti`, onOpenReview]
+        : ['Stopwatch', 'Sınavını kendin kur', 'Branş, zorluk, soru sayısı ve süre', onOpenExam],
+  ];
+  if (dueCount) steps.unshift(steps.pop());
+  steps[0].push(true);
 
   return (
-    <svg className="tus-stat-sparkline tus-stat-svg" viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Performans trendi" focusable="false">
-      <polyline className="tus-stat-sparkline-line" points={points} fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
-      <circle className="tus-stat-sparkline-dot" cx={last[0]} cy={last[1]} r="3.2" fill="currentColor" />
-    </svg>
-  );
-}
-
-function MetricCard({ icon, label, value, trend, tone = 'teal' }) {
-  return (
-    <article className={`home-metric-card home-metric-card-${tone} tus-stat-card-redesign`.trim()}>
-      <div className="tus-stat-icon-wrap" aria-hidden="true">
-        <Icon name={icon} />
-      </div>
-      <div className="tus-stat-copy">
-        <span className="tus-stat-label">{label}</span>
-        <strong>{value}</strong>
-      </div>
-      <TrendSparkline values={trend} />
-    </article>
-  );
-}
-
-function HomeCommandCenter({
-  mode,
-  onChangeMode,
-  stats,
-  onStartExam,
-  onOpenTusQuestionModule,
-}) {
-  return (
-    <section className="home-dashboard-v8 tus-dashboard-redesign" id="dashboard">
-      <section className="home-hero-v8 home-hero-premium-v10 tus-hero-redesign card-surface" aria-label="KlinikIQ TUS çalışma alanı">
-        <div className="tus-hero-soft-grid" aria-hidden="true" />
-        <div className="tus-hero-dot-field" aria-hidden="true" />
-
-        <div className="home-hero-v10-main tus-hero-main-redesign">
-          <div className="home-hero-copy-v8 home-hero-copy-v10 tus-hero-copy-redesign">
-            <span className="tus-hero-kicker"><Icon name="Trophy" /> TUS Pratiği</span>
-            <h1 className="home-brand-title-v10 tus-hero-title-redesign">
-              KlinikIQ <span>TUS</span>
-            </h1>
-            <p>
-              Bilimsel ve gerçekçi klinik vakalarla çalış, ayırt ettiren bulguyu yakala ve karar verme becerini adım adım güçlendir.
-            </p>
-            <div className="home-hero-proof-row-v10 tus-hero-proof-redesign" aria-label="Klinik öğrenme özellikleri">
-              <span><Icon name="Brain" /><strong>Klinik Akıl Yürütme</strong></span>
-              <span><Icon name="ClipboardCheck" /><strong>Tetkik Seçimi</strong></span>
-              <span><Icon name="Sparkles" /><strong>TUS Soru Pratiği</strong></span>
-            </div>
-          </div>
-
-          <aside className="home-action-panel-v10 tus-action-panel-redesign" aria-label="Ana çalışma aksiyonları">
-            <div className="home-actions-v8 home-actions-v10 tus-actions-redesign">
-              <a href="#branches" className="btn btn-primary tus-primary-action-redesign">
-                <span className="tus-action-icon"><Icon name="ArrowRight" /></span>
-                <span>Vaka Çözmeye Başla</span>
-                <Icon name="ArrowRight" />
-              </a>
-              <button type="button" className="btn btn-secondary tus-secondary-action-redesign" onClick={onStartExam}>
-                <span className="tus-action-icon"><Icon name="Timer" /></span>
-                <span>Zamanlı sınav oluştur</span>
-                <Icon name="ArrowRight" />
-              </button>
-              <button type="button" className="btn btn-secondary tus-hero-action tus-tus-action-redesign" onClick={onOpenTusQuestionModule}>
-                <span className="tus-action-icon"><Icon name="Sparkles" /></span>
-                <span>Yeni TUS Sorusu Üret</span>
-                <Icon name="ArrowRight" />
-              </button>
-            </div>
-          </aside>
+    <section className="page" id="dashboard" aria-label="Ana sayfa">
+      <section className="today">
+        <div className="today-copy">
+          <h1>{name ? `Merhaba ${name.split(' ')[0]}` : 'Merhaba'}</h1>
+          <p>{left ? (today ? `Bugünkü hedefine ${left} soru kaldı.` : `Bugünkü hedefin ${goal} soru.`) : 'Bugünkü hedefini tamamladın.'}{examDays !== null ? ` Sınavına ${examDays ? `${examDays} gün var` : 'bugün giriyorsun'}.` : ''}</p>
         </div>
+        {week.some((day) => day.value) ? <div className="today-week" role="img" aria-label={`Son yedi günde ${week.reduce((sum, day) => sum + day.value, 0)} soru`}>
+          <p>{streak ? <><Icon name="Zap" size={18} /><b>{streak} gün</b> üst üste çalıştın</> : 'Son yedi gün'}</p>
+          <div>{week.map((day) => <span key={day.key} data-today={day.key === dayKey() || undefined} title={`${day.value} soru`}><i style={{ height: `${day.value ? Math.max(8, (day.value / peak) * 100) : 0}%` }} data-done={day.value >= goal || undefined} /><small>{new Date(day.time).toLocaleDateString('tr-TR', { weekday: 'short' })}</small></span>)}</div>
+        </div> : null}
+        <GoalRing value={today} goal={goal} />
       </section>
 
-      <div className="home-mode-v8 home-mode-v10 tus-mode-redesign" aria-label="Çalışma modu seçimi">
-        <button type="button" className={mode === 'study' ? 'active' : ''} onClick={() => onChangeMode('study')} aria-pressed={mode === 'study'}>
-          <Icon name="Lightbulb" />
-          <span><strong>Öğrenme</strong></span>
-        </button>
-        <button type="button" className={mode === 'exam' ? 'active' : ''} onClick={() => onChangeMode('exam')} aria-pressed={mode === 'exam'}>
-          <Icon name="ClipboardList" />
-          <span><strong>Sınav</strong></span>
-        </button>
-      </div>
+      <ul className="next-steps" aria-label="Çalışmaya başla">
+        {steps.map(([icon, title, detail, action, main]) => (
+          <li key={title}><button type="button" onClick={action} data-main={main || undefined}><Icon name={icon} size={24} /><strong>{title}</strong><span>{detail}</span></button></li>
+        ))}
+      </ul>
 
-      <div className="home-metrics-v8 home-metrics-v10 tus-metrics-redesign" aria-label="Performans göstergeleri">
-        <MetricCard icon="ClipboardList" tone="teal" label="Çözülen olgu" value={stats.attempts} trend={getMetricTrend(stats, 'attempts')} />
-        <MetricCard icon="Target" tone="blue" label="Klinik doğruluk" value={`%${Math.round(stats.accuracy || 0)}`} trend={getMetricTrend(stats, 'accuracy')} />
-        <MetricCard icon="TrendUp" tone="accent" label="En iyi seri" value={stats.bestStreak} trend={getMetricTrend(stats, 'streak')} />
-        <MetricCard icon="Trophy" tone="warning" label="Toplam puan" value={stats.score} trend={getMetricTrend(stats, 'score')} />
+      <div className="branch-groups" id="branches">
+        {groups.map(([title, list]) => (
+          <section key={title}>
+            <h2>{title}</h2>
+            <ul>
+              {list.map((branch) => {
+                const { total = 0, solved = 0 } = byBranch[branch.id] || {};
+                return (
+                  <li key={branch.id}>
+                    <button type="button" className="branch-row" data-branch={branch.id} onPointerEnter={() => onPreloadBranch?.(branch.id)} onFocus={() => onPreloadBranch?.(branch.id)} onClick={() => onSelectBranch(branch.id)}>
+                      <BranchIcon branchId={branch.id} size={46} />
+                      <strong>{branch.name}</strong>
+                      <small>{solved ? `${solved} / ${total}` : `${total} soru`}</small>
+                      {solved ? <i aria-hidden="true"><u style={{ width: `${(solved / total) * 100}%` }} /></i> : null}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        ))}
       </div>
     </section>
   );
 }
 
-export default HomeCommandCenter;
+export default memo(HomeCommandCenter);
