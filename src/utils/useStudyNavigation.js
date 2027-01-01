@@ -8,7 +8,7 @@ export default function useStudyNavigation(route) {
   const [drawer, setDrawer] = useState(false);
   const home = route.tab === 'home' && !route.selectedBranchId;
   const page = route.sidePage;
-  const layer = route.searchOpen ? 'search' : route.toolsTab ? 'tools' : drawer ? 'drawer' : '';
+  const layer = route.showPlus ? 'membership' : route.searchOpen ? 'search' : route.toolsTab ? 'tools' : drawer ? 'drawer' : '';
   const key = JSON.stringify([route.tab, page?.name, page?.tab, page?.item?.id, route.selectedBranchId, route.selectedCaseId, layer]);
   const exam = route.examState?.active;
   const index = exam ? route.examState.currentIndex : null;
@@ -16,6 +16,7 @@ export default function useStudyNavigation(route) {
   useLayoutEffect(() => {
     latest.current = route;
     const entries = stack.current;
+    if (entries.at(-1)?.route?.user !== route.user) entries.length = 0;
     const last = entries.at(-1);
     if (!route.user) {
       stack.current = [];
@@ -38,7 +39,7 @@ export default function useStudyNavigation(route) {
     } else if (last.layer && entries.at(-2)?.key === key) {
       history.back();
       return;
-    } else if (last.layer || (home && !layer) || last.route.examState?.active) {
+    } else if ((last.layer && layer !== 'membership') || (home && !layer) || last.route.examState?.active) {
       entries.pop();
       history.replaceState({ study: entries.length }, '');
     } else {

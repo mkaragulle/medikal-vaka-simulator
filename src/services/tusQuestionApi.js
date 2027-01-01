@@ -1,3 +1,4 @@
+import { getFirebaseAuth } from './firebaseClient.js';
 export const TUS_GENERATION_ERROR_MESSAGE = 'Soru üretimi şu anda tamamlanamadı. Lütfen tekrar deneyin.';
 
 const OPTION_LETTERS = ['A', 'B', 'C', 'D', 'E'];
@@ -161,7 +162,7 @@ function normalizeGeneratedTusQuestion(payload) {
 export async function generateTusQuestion({ branch, difficulty, signal } = {}) {
   const response = await fetch('/api/generate-tus-question', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + await getFirebaseAuth().currentUser.getIdToken() },
     body: JSON.stringify({ branch, difficulty }),
     signal,
   });

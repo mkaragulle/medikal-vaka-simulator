@@ -1,0 +1,66 @@
+/* Üyelik yüzeyleri tema değişkenlerini uygulamadan devralır. */
+.google-sheet { padding:30px;gap:20px;scroll-margin-top:16px;align-self:start }
+.google-sheet b { font-size:13px;letter-spacing:.1em;color:var(--accent) }
+.google-sheet h2 {font-size:clamp(26px,3vw,36px);margin-top:10px;line-height:1.16}
+.google-sheet p,.member-line p,.plus-body p {font-size:16px;line-height:1.5;color:var(--text)}
+.google-sheet small,.plus-body span {font-size:15px;line-height:1.45;color:var(--muted)}
+.google-sheet .join-action button {width:100%;min-height:54px}
+.auth .signin-shortcut {color:var(--on-side)}
+.trial-alert,.join-action [role="alert"] {color:var(--bad);background:var(--bad-soft);padding:10px;border-radius:12px;line-height:1.45}
+.member-line,.free-moves {display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;width:min(100% - 48px,1150px);margin:22px auto 0}
+.member-line {padding:16px 20px;background:var(--sheet);border:1px solid var(--line);border-radius:18px}
+.member-line > div:first-child {flex:1 1 270px}
+.member-line p {margin:4px 0 0;font-size:15px}
+.member-line strong {font-size:18px;line-height:1.35}
+.plus-link{display:inline-flex;align-items:center;justify-content:center;min-height:44px;gap:8px;border-radius:13px;border:1px solid var(--line);font-size:16px;line-height:1.3;font-weight:650;color:var(--accent);background:var(--accent-soft);padding:10px 15px;cursor:pointer}
+.plus-link[hidden]{display:none}
+.plus-link:hover{border-color:var(--accent)}
+.plus-active{margin:20px auto;width:fit-content;color:var(--accent)}
+.plus-dialog{margin:auto;border:0;width:min(94%,540px);max-height:90dvh;padding:0;background:var(--sheet);color:var(--ink);border-radius:24px;overscroll-behavior:contain;box-shadow:var(--shadow)}
+.plus-dialog::backdrop{background:rgb(18 8 30 / .6)}
+.plus-body{padding:26px;display:grid;gap:16px}
+.plus-body header{display:flex;align-items:center;justify-content:space-between;color:var(--accent)}
+.plus-body header b{font-size:20px;font-family:var(--serif)}
+.plus-body header button{font-size:24px;width:44px;height:44px;padding:0}
+.plus-body h2{font-size:clamp(26px,6vw,36px);line-height:1.13}
+.plus-body ul{display:grid;gap:14px;padding:0;list-style:none}
+.plus-body li{display:grid;gap:4px;border-top:1px solid var(--line);padding-top:12px}
+.plus-body li b{font-size:17px}
+.plus-body .plus-info{color:var(--muted);font-size:14px}
+.plus-period{display:flex;background:var(--soft);gap:6px;border-radius:15px;padding:4px}
+.plus-period button{flex:1;font:inherit;font-weight:600;border-radius:11px;min-height:46px}
+.plus-period button[aria-pressed="true"]{background:var(--strong);color:var(--on-strong)}
+.cards-lists .member-line,.cards-lists .member-line .btn{width:100%;margin:0}
+.cards-lists .member-line{padding:14px}
+.exam-results .member-line {margin-top:10px}
+@media(max-width:760px){
+  .google-sheet{padding:22px 18px;gap:14px}
+  .free-moves,.member-line{width:calc(100% - 24px);gap:8px;margin:12px auto 0}
+  .member-line{padding:16px}
+  .member-line .btn,.free-moves .btn,.member-line .plus-link,.join-action{flex:1 1 auto;min-height:46px}
+  .member-line .join-action .btn{width:100%}
+  .member-line > div:first-child{flex-basis:100%}
+  .member-line .btn {font-size:15px;padding-inline:10px}
+  .plus-body {padding:18px;gap:12px}
+  .plus-dialog {max-height:95dvh}
+  .plus-body header button {min-height:44px}
+  .plus-body .primary{position:sticky;bottom:0}
+  .cards-lists .member-line {order:9}
+}
+
+
+.auth .auth-bar button:nth-child(2) {color:var(--on-side)}
+.auth .free-intro {margin:8px 0 22px;font:500 15px/1.5 var(--sans);color:var(--on-side)}
+.google-sheet {display:grid;grid-auto-flow:row}
+.google-sheet .btn {display:flex;align-items:center;justify-content:center}
+.member-line .btn {min-height:44px}
+.member-line .join-action {min-width:160px}
+@media(max-width:760px){
+ .auth .google-sheet {order:1;scroll-margin:12px}
+ .auth .auth-sample {margin-bottom:0}
+ .auth .free-intro {font-size:14px}
+ .cards-lists .member-line {width:100%}
+ .member-line .btn {white-space:normal}
+}
+
+.auth .free-intro .link {color:inherit; min-height:40px; text-decoration:underline; text-underline-offset:4px}

@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import GlossaryText from './GlossaryTooltip.jsx';
 import TusPearlCardEditor from './TusPearlCardEditor.jsx';
-import { TUS_PEARL_CARDS } from '../data/tusPearlCards.js';
 import { branches } from '../data/branches.js';
 import { addId, loadPearlState, removeId, removeUserPearlCard, savePearlState, toggleId, upsertUserPearlCard } from '../utils/pearlCardStorage.js';
 import { getPearlBackContent } from '../utils/pearlCardContent.js';
@@ -9,7 +8,8 @@ import { getPearlBackContent } from '../utils/pearlCardContent.js';
 import { FEATURED_CARD_IDS } from '../data/demo.js';
 
 const featured = new Set(FEATURED_CARD_IDS);
-const SYSTEM_CARDS = TUS_PEARL_CARDS.map((card) => ({ ...card, source: 'system' }));
+
+
 const BRANCH_NAMES = Object.fromEntries(branches.map((branch) => [branch.id, branch.name]));
 const DECISIONS = [['wrong', 'Bilemedim', '1'], ['review', 'Zorlandım', '2'], ['known', 'Biliyorum', '3']];
 const EMPTY = {
@@ -30,26 +30,28 @@ function shuffle(list) {
 }
 
 function pick(state, cards, filter, branchId) {
+  const bonus = new Set(cards.slice(50, 100).map(c => c.id));
   const ids = {
     favorites: state.favoritePearlCardIds, wrong: state.wrongPearlCardIds, review: state.reviewPearlCardIds, known: state.knownPearlCardIds,
   }[filter];
   const catalog = filter.startsWith('set:') ? state.customCatalogs.find((item) => item.id === filter.slice(4)) : null;
-  const allowed = filter === 'featured' ? featured : catalog ? new Set(catalog.cardIds) : ids ? new Set(ids) : null;
+  const allowed = filter === 'bonus' ? bonus : filter === 'featured' ? featured : catalog ? new Set(catalog.cardIds) : ids ? new Set(ids) : null;
   const known = filter === 'new' ? new Set([...state.knownPearlCardIds, ...state.wrongPearlCardIds, ...state.reviewPearlCardIds]) : null;
-  const hidden = new Set(filter === 'featured' ? [] : state.hiddenPearlCardIds);
+  const hidden = new Set(['bonus', 'featured'].includes(filter) ? [] : state.hiddenPearlCardIds);
   return cards.filter((card) => !hidden.has(card.id) && (branchId === 'all' || card.branchId === branchId)
     && (!allowed || allowed.has(card.id)) && (!known || !known.has(card.id)) && (filter !== 'user' || card.source === 'user'));
 }
 
-function TusPearlStudyScreen({ onDemoHome, demo = false, initialFilter = 'all', initialBranchFilter = 'all' }) {
+function TusPearlStudyScreen({ systemCards, membership, onDemoHome, demo = false, initialFilter = 'all', initialBranchFilter = 'all' }) {
   const [state, setState] = useState(loadPearlState);
-  const [filter, setFilter] = useState(['featured', 'favorites', 'wrong', 'review', 'known', 'user'].includes(initialFilter) ? initialFilter : 'all');
+  const [filter, setFilter] = useState(['bonus', 'featured', 'favorites', 'wrong', 'review', 'known', 'user'].includes(initialFilter) ? initialFilter : 'all');
   const [branchId, setBranchId] = useState(initialBranchFilter || 'all');
   const [flipped, setFlipped] = useState(false);
   const [editing, setEditing] = useState(null);
   const [setName, setSetName] = useState('');
   const [undo, setUndo] = useState(null);
-  const cards = useMemo(() => demo ? SYSTEM_CARDS.filter(c => featured.has(c.id)) : [...SYSTEM_CARDS, ...state.userPearlCards], [demo, state.userPearlCards]);
+  const system = useMemo(() => systemCards.map(card => ({ ...card, source: "system" })),[systemCards]);
+  const cards = useMemo(() => demo ? system : [...system, ...state.userPearlCards], [demo, system, state.userPearlCards]);
   const cardById = useMemo(() => new Map(cards.map((card) => [card.id, card])), [cards]);
   const [deck, setDeck] = useState(() => shuffle(pick(state, cards, filter, branchId)).map((card) => card.id));
   const restIds = useMemo(() => new Set(deck), [deck]);
@@ -94,11 +96,12 @@ function TusPearlStudyScreen({ onDemoHome, demo = false, initialFilter = 'all', 
   const recalled = state.knownPearlCardIds.filter(id => restIds.has(id)).length;
   const counts = {
     featured: pick(state, cards, 'featured', branchId).length,
+    bonus:pick(state, cards, 'bonus', branchId).length,
     all: pick(state, cards, 'all', branchId).length, new: pick(state, cards, 'new', branchId).length,
     wrong: pick(state, cards, 'wrong', branchId).length, review: pick(state, cards, 'review', branchId).length,
     known: pick(state, cards, 'known', branchId).length, favorites: pick(state, cards, 'favorites', branchId).length, user: pick(state, cards, 'user', branchId).length,
   };
-  const lists = [['featured', 'Seçkin 50'], ['all', 'Bütün kartlar'], ['new', 'Görmediklerim'], ['wrong', 'Bilemediklerim'], ['review', 'Zorlandıklarım'], ['known', 'Bildiklerim'], ['favorites', 'Favoriler'], ['user', 'Kendi kartlarım']];
+  const lists = [['featured', 'Seçkin 50'], ...(!demo && system.length===100 ? [['bonus','Yeni 50']] : []), ['all', 'Bütün kartlar'], ['new', 'Görmediklerim'], ['wrong', 'Bilemediklerim'], ['review', 'Zorlandıklarım'], ['known', 'Bildiklerim'], ['favorites', 'Favoriler'], ['user', 'Kendi kartlarım']];
   const activeSet = filter.startsWith('set:') ? state.customCatalogs.find((item) => item.id === filter.slice(4)) : null;
 
   const saveCard = (next) => { commit((current) => ({ ...current, userPearlCards: upsertUserPearlCard(current.userPearlCards, next) })); setEditing(null); if (!deck.includes(next.id)) { setDeck((current) => [...current.slice(0, index), next.id, ...current.slice(index)]); setFlipped(false); } };
@@ -120,9 +123,10 @@ function TusPearlStudyScreen({ onDemoHome, demo = false, initialFilter = 'all', 
 
   return (
     <section className="page" data-cards aria-label="Hap kartlar">
-      <header className="deck-head"><h1>{filter === 'featured' && branchId === 'all' ? 'Seçkin 50' : 'Hap kartlar'}</h1><span>Önce hatırla, sonra yanıtı aç.</span>{demo && <button type="button" className="btn" onClick={onDemoHome}>Vakalara dön</button>}</header>
+      <header className="deck-head"><h1>{filter === 'bonus' ? 'Yeni 50' : filter === 'featured' && branchId === 'all' ? 'Seçkin 50' : 'Hap kartlar'}</h1><span>Önce hatırla, sonra yanıtı aç.</span>{demo && <button type="button" className="btn" onClick={onDemoHome}>Vakalara dön</button>}</header>
       <div className="cards-grid">
         <aside className="cards-lists">
+          {card && membership}
           <label className="field"><span>Branş</span><select value={branchId} onChange={(event) => open(filter, event.target.value)}><option value="all">Bütün branşlar</option>{branches.filter(branch => !demo || cards.some(c => c.branchId === branch.id)).map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></label>
           <div className="list-nav" role="group" aria-label="Kart listesi">
             {lists.filter(([id]) => !demo || !['all','user'].includes(id)).map(([id, label]) => <button key={id} type="button" aria-pressed={filter === id} onClick={() => open(id, branchId)}><span>{label}</span><small>{counts[id]}</small></button>)}
@@ -163,13 +167,13 @@ function TusPearlStudyScreen({ onDemoHome, demo = false, initialFilter = 'all', 
                   </select>
                 ) : null}
                 {card.source === 'user' ? <button type="button" className="link" onClick={() => setEditing(card)}>Düzenle</button> : null}
-                {!demo && filter !== 'featured' && <button type="button" className="link danger" onClick={removeCard}>Sil</button>}
+                {!demo && filter !== 'featured' && filter !== 'bonus' && <button type="button" className="link danger" onClick={removeCard}>Sil</button>}
               </div>
             </>
           ) : deck.length ? (
-            <div className="sheet empty-block"><h2>Bu deste bitti</h2><p>{deck.length} kartın sonuna geldin.</p><button type="button" className="btn primary" onClick={() => open(filter, branchId)}>Karıştırıp baştan başla</button>{counts.wrong ? <button type="button" className="btn" onClick={() => open('wrong', branchId)}>Bilemediğim {counts.wrong} karta dön</button> : null}</div>
+            <div className="sheet empty-block"><h2>Bu deste bitti</h2>{membership}<p>{deck.length} kartın sonuna geldin.</p><button type="button" className="btn primary" onClick={() => open(filter, branchId)}>Karıştırıp baştan başla</button>{counts.wrong ? <button type="button" className="btn" onClick={() => open('wrong', branchId)}>Bilemediğim {counts.wrong} karta dön</button> : null}</div>
           ) : (
-            <div className="sheet empty-block"><h2>Bu listede kart yok</h2><p>{EMPTY[filter] || 'Kartın altındaki “Sete ekle” ile bu seti doldur.'}</p><button type="button" className="btn primary" onClick={() => open('all', 'all')}>Bütün kartları aç</button></div>
+            <div className="sheet empty-block"><h2>Bu listede kart yok</h2><p>{EMPTY[filter] || 'Kartın altındaki “Sete ekle” ile bu seti doldur.'}</p><button type="button" className="btn primary" onClick={() => open('all', 'all')}>{demo ? '50 karta dön' : 'Bütün kartları aç'}</button></div>
           )}
           {undo ? <p className="undo" role="status">Kart silindi. <button type="button" className="link" onClick={undoRemove}>Geri al</button></p> : null}
         </div>

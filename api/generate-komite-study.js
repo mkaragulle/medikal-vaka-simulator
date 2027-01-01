@@ -1,3 +1,4 @@
+import { requirePlus } from '../server/access.js';
 const DEFAULT_MODEL = 'gpt-5.1';
 const ERROR_MESSAGE = 'Sistem şu anda konu anlatımını oluşturamadı. Lütfen tekrar deneyin.';
 const A4 = { width: 595.28, height: 841.89 };
@@ -1306,6 +1307,7 @@ endstream`);
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: ERROR_MESSAGE });
 
+  if (!await requirePlus(req, res)) return;
   try {
     const apiKey = process.env.OPENAI_API_KEY;
     if (!apiKey) throw new Error('OPENAI_API_KEY is missing.');

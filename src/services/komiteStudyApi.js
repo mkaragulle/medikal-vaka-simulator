@@ -1,3 +1,4 @@
+import { getFirebaseAuth } from './firebaseClient.js';
 export const KOMITE_GENERATION_ERROR_MESSAGE = 'Sistem şu anda konu anlatımını oluşturamadı. Lütfen tekrar deneyin.';
 
 function compactText(value = '') {
@@ -227,7 +228,7 @@ export async function generateKomiteStudyContent({ kind = 'lesson', payload, sig
 
   const response = await fetch('/api/generate-komite-study', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + await getFirebaseAuth().currentUser.getIdToken() },
     body: JSON.stringify({ kind: 'lesson', payload }),
     signal,
   });

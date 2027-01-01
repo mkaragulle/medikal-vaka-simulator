@@ -20,7 +20,7 @@ export function GoalRing({ value, goal }) {
   );
 }
 
-function HomeCommandCenter({ name, progress, goal, examDays, branches, cases, solvedIds, dueCount = 0, wrongCount = 0, lastCase, onStartReview, onOpenReview, onOpenCase, onOpenExam, onStartAdaptive, onSelectBranch, onPreloadBranch }) {
+function HomeCommandCenter({ isPlus, demo, name, progress, goal, examDays, branches, cases, solvedIds, dueCount = 0, wrongCount = 0, lastCase, onStartReview, onOpenReview, onOpenCase, onOpenExam, onStartAdaptive, onSelectBranch, onPreloadBranch }) {
   const byBranch = useMemo(() => {
     const result = {};
     cases.forEach((item) => {
@@ -42,10 +42,11 @@ function HomeCommandCenter({ name, progress, goal, examDays, branches, cases, so
   // En gerekli iş başta: önce zamanı gelen tekrar, yoksa kalınan vaka.
   const steps = [
     ['BookOpen', lastCase ? 'Kaldığın vakaya dön' : 'İlk vakanı çöz', lastCase?.title || 'Öyküyü oku, tetkik iste, yanıtla', () => onOpenCase((lastCase || cases[0]).id)],
-    ['Target', solvedIds.size ? 'Bana göre 10 soru' : 'Seviyeni ölç', solvedIds.size ? 'Yanlışların ve zayıf branşlarından, 15 dakika' : '10 soru · 15 dakika', onStartAdaptive],
+    ['Target', demo ? '10 vaka çöz' : solvedIds.size ? 'Bana göre 10 soru' : 'Seviyeni ölç', demo ? '10 soru · 15 dakika' : !isPlus ? 'Plus · Kişisel deneme' : solvedIds.size ? 'Yanlışların ve zayıf branşlarından, 15 dakika' : '10 soru · 15 dakika', onStartAdaptive],
     dueCount ? ['RotateCcw', `${dueCount} soruyu tekrar et`, 'Zamanı geldi', onStartReview]
       : wrongCount ? ['RotateCcw', 'Yanlışlarına bak', `${wrongCount} soru birikti`, onOpenReview]
-        : ['Stopwatch', 'Sınavını kendin kur', 'Branş, zorluk, soru sayısı ve süre', onOpenExam],
+        : demo ? ['Stopwatch', '20 vakayı çöz', 'Süresiz çalışma', onOpenExam]
+        : ['Stopwatch', 'Sınavını kendin kur', isPlus ? 'Branş, zorluk, soru sayısı ve süre' : 'Plus · Branş ve zorluk seçimi', onOpenExam],
   ];
   if (dueCount) steps.unshift(steps.pop());
   steps[0].push(true);

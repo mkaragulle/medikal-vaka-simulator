@@ -101,29 +101,6 @@ function ProfileTab({ user, prefs, progress, branches, cases, examHistory, onSav
   );
 }
 
-function PasswordForm({ onChangePassword }) {
-  const [form, setForm] = useState({ current: '', next: '', again: '' });
-  const [message, setMessage] = useState(null);
-  const bind = (key) => ({ value: form[key], onChange: (event) => { setForm((value) => ({ ...value, [key]: event.target.value })); setMessage(null); } });
-  const submit = async (event) => {
-    event.preventDefault();
-    const result = form.next !== form.again ? { ok: false, message: 'Yeni şifreler eşleşmiyor.' } : await onChangePassword(form);
-    setMessage(result);
-    if (result.ok) setForm({ current: '', next: '', again: '' });
-  };
-  return (
-    <details className="setting-fold"><summary>Şifreyi değiştir</summary>
-      <form onSubmit={submit}>
-        <label className="field"><span>Şimdiki şifre</span><input type="password" autoComplete="current-password" required {...bind('current')} /></label>
-        <label className="field"><span>Yeni şifre</span><input type="password" autoComplete="new-password" required minLength={8} {...bind('next')} /></label>
-        <label className="field"><span>Yeni şifre (tekrar)</span><input type="password" autoComplete="new-password" required {...bind('again')} /></label>
-        <button type="submit" className="btn">Şifreyi değiştir</button>
-        {message ? <p role="status" className={message.ok ? 'form-ok' : 'form-error'}>{message.message}</p> : null}
-      </form>
-    </details>
-  );
-}
-
 function Confirm({ label, question, yes, onConfirm }) {
   const [asking, setAsking] = useState(false);
   return asking
@@ -154,7 +131,7 @@ function Backup({ onExport, onImport }) {
   );
 }
 
-function SettingsTab({ user, prefs, onPrefs, onChangePassword, onExport, onImport, onReset, onDelete, onLogout, isDemo }) {
+function SettingsTab({ user, prefs, onPrefs, onExport, onImport, onReset, onDelete, onLogout, isDemo }) {
   const set = (key) => (value) => onPrefs({ [key]: value });
   return (
     <>
@@ -181,9 +158,8 @@ function SettingsTab({ user, prefs, onPrefs, onChangePassword, onExport, onImpor
       </section>
       <section className="sheet settings">
         <h2>Hesap ve veriler</h2>
-        <p className="empty">{isDemo ? 'Demo hesabındasın. İlerlemeni saklamak için çıkış yapıp kendi hesabını aç.' : 'Hesabın ve ilerlemen yalnız bu tarayıcıda durur. Cihaz değiştirmeden önce yedek al.'}</p>
+        <p className="empty">{isDemo ? '20 vaka ve 50 kartı tekrar çalışabilirsin. Google ile ücretsiz hesabını açmak için girişe dön.' : 'Hesabın ve ilerlemen yalnız bu tarayıcıda durur. Cihaz değiştirmeden önce yedek al.'}</p>
         <Setting title={user.name} note={isDemo ? '' : user.email}><button type="button" className="btn nav-logout-btn" onClick={onLogout}>Çıkış yap</button></Setting>
-        {user.passwordHash ? <PasswordForm onChangePassword={onChangePassword} /> : null}
         {isDemo ? null : <>
           <Setting title="Yedek" note="İlerleme, yanlışlar, kartlar, notlar ve ayarlar. Şifre yedeğe girmez." ><Backup onExport={onExport} onImport={onImport} /></Setting>
           <Setting title="İlerlemeyi sıfırla" note="Çözdüğün sorular, yanlışlar, tekrar planı ve sınavlar silinir. Hesabın ve kartların kalır."><Confirm label="Sıfırla" question="Geri alınamaz. Sıfırlansın mı?" yes="Evet, sıfırla" onConfirm={onReset} /></Setting>

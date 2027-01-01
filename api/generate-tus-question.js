@@ -1,3 +1,4 @@
+import { requirePlus } from '../server/access.js';
 const BRANCH_OPTIONS = [
   'Çocuk Sağlığı ve Hastalıkları',
   'Kadın Hastalıkları ve Doğum',
@@ -416,6 +417,7 @@ export default async function handler(req, res) {
     return res.status(405).json({ error: ERROR_MESSAGE });
   }
 
+  if (!await requirePlus(req, res)) return;
   try {
     const apiKey = process.env.OPENAI_API_KEY;
     if (!apiKey) throw new Error('OPENAI_API_KEY is missing.');

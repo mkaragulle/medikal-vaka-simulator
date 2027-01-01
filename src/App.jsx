@@ -14,18 +14,22 @@ import { branches } from './data/branches.js';
 import { DEMO_CASE_IDS } from './data/demo.js';
 import useStudyNavigation from './utils/useStudyNavigation.js';
 
+import './styles/membership.css';
+import Membership, { PlusOffer } from './components/Membership.jsx';
+import { clearMembership, fetchBank, getBank, watchMembership } from './services/membership.js';
+
 let cases = [];
 let getCaseById = () => null;
-async function prepareCases() {
-  if (cases.length) return;
-  const bank = await import('./data/cases.js');
+async function prepareCases(guest = true) {
+  if (guest && getBank()?.tier === 'guest') return;
+  const bank = await fetchBank(guest);
+  const index = new Map(bank.cases.map(item => [item.id, item]));
   cases = bank.cases;
-  getCaseById = bank.getCaseById;
+  getCaseById = id => index.get(id) || null;
 }
 
 import { scoreAttempt, calculateAccuracy } from './utils/scoring.js';
 import { pickRandom, shuffleArray } from './utils/randomize.js';
-import { hashPassword, verifyPassword } from './utils/passwordHash.js';
 import { dueCaseIds, emptyProgress, normalizeProgress, recordAnswer } from './utils/studyProgress.js';
 import { localBackend } from './services/localBackend.js';
 import { isGoogleAuthConfigured, signInWithGoogle } from './services/googleAuth.js';
@@ -141,7 +145,8 @@ function saveUsers(users) {
 function loadCurrentUser() {
   const currentUserId = localBackend.read(CURRENT_USER_STORAGE_KEY, null);
   if (!currentUserId) return null;
-  return loadUsers().find((user) => user.id === currentUserId) ?? null;
+  const saved = loadUsers().find((user) => user.id === currentUserId) ?? null;
+  return saved?.provider === 'google' || saved?.provider === 'demo' ? saved : null;
 }
 
 function sanitizeUser(user) {
@@ -517,8 +522,6 @@ function buildGeneratedWrongTitle(clinicalCase = {}) {
   return target || `${branch} · TUS spot soru kaydı`;
 }
 
-
-
 function RouteFallback() {
   return <section className="page"><p className="route-wait" role="status">Yükleniyor…</p></section>;
 }
@@ -532,7 +535,14 @@ function loadActiveExam(user) {
 }
 
 export async function prepareSession() {
-  if (loadCurrentUser()) await prepareCases();
+  const user = loadCurrentUser();
+  if (!user) return;
+  try {
+    await prepareCases(isDemoAccount(user));
+    if (!isDemoAccount(user) && (user.provider !== 'google' || getBank().uid !== user.googleUid)) throw Error('Oturum değişti.');
+  } catch {
+    localBackend.remove(CURRENT_USER_STORAGE_KEY);
+  }
 }
 
 function App() {
@@ -567,7 +577,7 @@ function App() {
   const [toolsTab, setToolsTab] = useState(null);
   const [examBuilderOpen, setExamBuilderOpen] = useState(false);
   const finishedExamId = useRef(null);
-  const [productMode, setProductMode] = useState(() => loadStoredValue(PRODUCT_MODE_STORAGE_KEY, 'tus'));
+  const [productMode, setProductMode] = useState(() => getBank()?.tier === 'plus' ? loadStoredValue(PRODUCT_MODE_STORAGE_KEY, 'tus') : 'tus');
   const [clockTick, setClockTick] = useState(Date.now());
   const [isCaseSidebarOpen, setIsCaseSidebarOpen] = useState(true);
   const [branchRouteTransition, setBranchRouteTransition] = useState(null);
@@ -575,7 +585,32 @@ function App() {
   const tusQuestionTimer = useRef(null);
   const tusQuestionAbortController = useRef(null);
   const latestTusQuestionRequestId = useRef(0);
-  const isDemoUser = isDemoAccount(currentUser);
+  const isDemoUser = getBank()?.tier === 'guest';
+  const bank = getBank();
+  const tier = bank?.tier || 'guest';
+  const isPlus = tier === 'plus';
+  const [showPlus, setShowPlus] = useState(false);
+  useEffect(() => {
+    if (!currentUser || isDemoUser) return;
+    const logout = () => { localBackend.remove(CURRENT_USER_STORAGE_KEY); window.location.reload(); };
+    let timer;
+    const check = () => {
+      if (Date.now() >= bank.until) logout();
+      else timer = setTimeout(check, Math.min(2147483647, bank.until - Date.now()));
+    };
+    if (bank?.until) check();
+    const stop = watchMembership(bank.uid, logout);
+    return () => { clearTimeout(timer); stop?.(); };
+  }, [currentUser?.id, isDemoUser, bank?.uid, bank?.until]);
+  const offer = (source, home = false) => (
+    <Membership onPlus={setShowPlus} source={source} tier={tier} totals={bank?.totals} login={handleGoogleLogin}
+      onCases={home ? () => startBlockExam(cases.slice(20, 40), 'İkinci tur · 20 vaka', { count: 20, instantFeedback: true }) : undefined}
+      onCards={home ? () => openPearlStudy({filter: 'bonus'}) : undefined} />
+  );
+  const needPlus = () => {
+    if (examState?.active) return;
+    setShowPlus('menu');
+  };
 
   useEffect(() => {
     if (!currentUser) return undefined;
@@ -587,7 +622,7 @@ function App() {
 
     const cancelStudyHubWarmup = scheduleIdleWork(() => {
       loadStudyReviewHub();
-      loadTusQuestionGeneratorView();
+      if (isPlus) loadTusQuestionGeneratorView();
     }, 420);
 
     const cancelCasePanelWarmup = scheduleIdleWork(() => {
@@ -596,16 +631,16 @@ function App() {
       loadExamResults();
     }, 900);
 
-    const cancelKomiteWarmup = scheduleIdleWork(() => {
+    const cancelKomiteWarmup = isPlus && scheduleIdleWork(() => {
       loadKomiteModeWorkspace();
     }, 1700);
 
     return () => {
       cancelStudyHubWarmup?.();
       cancelCasePanelWarmup?.();
-      cancelKomiteWarmup?.();
+      if (cancelKomiteWarmup) cancelKomiteWarmup();
     };
-  }, [currentUser]);
+  }, [currentUser, isPlus]);
 
   function clearTusQuestionTimer() {
     latestTusQuestionRequestId.current += 1;
@@ -619,17 +654,16 @@ function App() {
     }
   }
 
-  const demoCases = useMemo(() => currentUser ? resolveDemoCases() : [], [currentUser?.id]);
-  const accessibleCases = useMemo(() => (isDemoUser ? demoCases : cases), [isDemoUser, demoCases]);
+  const accessibleCases = cases;
   const accessibleCaseIndex = useMemo(() => buildAccessibleCaseIndex(accessibleCases), [accessibleCases]);
   const accessibleCaseIds = accessibleCaseIndex.ids;
   const solvedCaseMap = useMemo(() => buildSolvedCaseMap(solvedCaseIds, examHistory), [solvedCaseIds, examHistory]);
   const solvedCaseIdSet = useMemo(() => new Set(Object.keys(solvedCaseMap)), [solvedCaseMap]);
   const visibleBranches = useMemo(() => {
-    if (!isDemoUser) return branches;
+    if (isPlus) return branches;
     const branchIds = new Set(accessibleCases.map((clinicalCase) => clinicalCase.branchId));
     return branches.filter((branch) => branchIds.has(branch.id));
-  }, [accessibleCases, isDemoUser]);
+  }, [accessibleCases, isPlus]);
 
   const selectedBranch = useMemo(
     () => (selectedBranchId ? resolveBranchById(selectedBranchId) : null),
@@ -746,74 +780,13 @@ function App() {
     localBackend.writeDeferred(PRODUCT_MODE_STORAGE_KEY, productMode);
   }, [productMode]);
 
-  const handleRegister = async ({ name, email, password, confirmPassword }) => {
-    const normalizedEmail = normalizeEmail(email);
-    const displayName = String(name || '').trim();
-    if (!displayName) return { ok: false, message: 'Ad soyad alanı boş olamaz.' };
-    if (!normalizedEmail || !normalizedEmail.includes('@')) return { ok: false, message: 'Geçerli bir e-posta yazmalısın.' };
-    if (String(password || '').length < 8) return { ok: false, message: 'Şifre en az 8 karakter olmalı.' };
-    if (password !== confirmPassword) return { ok: false, message: 'Şifreler eşleşmiyor.' };
-
-    const users = loadUsers();
-    if (users.some((user) => normalizeEmail(user.email) === normalizedEmail)) {
-      return { ok: false, message: 'Bu e-posta ile kayıtlı bir hesap zaten var.' };
-    }
-
-    const newUser = sanitizeUser({
-      id: buildUserId(normalizedEmail),
-      name: displayName,
-      email: normalizedEmail,
-      passwordHash: await hashPassword(password),
-      createdAt: Date.now(),
-      stats: defaultStats,
-      examHistory: [],
-      wrongAnswers: [],
-    });
-
-    saveUsers([...users, newUser]);
-    localBackend.write(CURRENT_USER_STORAGE_KEY, newUser.id);
-    setCurrentUser(newUser);
-    setSavedCaseIds([]);
-    setSidePage(null);
-    setSessionStats(newUser.stats);
-    setExamHistory([]);
-    setWrongAnswers([]);
-    setSolvedCaseIds([]);
-    setProgress(emptyProgress);
-    setTusPracticeState(defaultTusPracticeState);
-    closePearlStudy();
+  const activateUserSession = (user) => {
+    setProductMode("tus");
+    setSearchOpen(false);
+    setToolsTab(null);
     setWrongAnswersPageOpen(false);
-    setSelectedBranchId(null);
-    setSelectedCaseId(null);
-    setExamState(null);
-    setMode('study');
-    return { ok: true, message: 'Kayıt oluşturuldu.' };
-  };
-
-  const handleLogin = async ({ email, password, rememberMe = true }) => {
-    const normalizedEmail = normalizeEmail(email);
-    const users = loadUsers();
-    let user = sanitizeUser(users.find((item) => normalizeEmail(item.email) === normalizedEmail));
-    const failure = { ok: false, message: 'E-posta veya şifre hatalı.' };
-    if (!user || isDemoAccount(user)) return failure;
-
-    if (user.passwordHash) {
-      if (!(await verifyPassword(password, user.passwordHash))) return failure;
-    } else {
-      // Eski hesaplarda düz metin duran şifre ilk girişte özetine çevrilir.
-      if (!user.password || user.password !== password) return failure;
-      const { password: _legacy, ...rest } = user;
-      user = { ...rest, passwordHash: await hashPassword(password) };
-      saveUsers(users.map((item) => (item.id === user.id ? user : item)));
-    }
-
-    activateUserSession(user, rememberMe);
-    return { ok: true, message: 'Giriş başarılı.' };
-  };
-
-  const activateUserSession = (user, remember = true) => {
-    if (remember) localBackend.write(CURRENT_USER_STORAGE_KEY, user.id);
-    else localBackend.remove(CURRENT_USER_STORAGE_KEY);
+    setExamBuilderOpen(false);
+    localBackend.write(CURRENT_USER_STORAGE_KEY, user.id);
     setCurrentUser(user);
     if (user.prefs) setPrefs(normalizePrefs(user.prefs));
     setSavedCaseIds(user.savedCaseIds ?? []);
@@ -835,26 +808,28 @@ function App() {
     if (!isGoogleAuthConfigured()) {
       return {
         ok: false,
-        message: 'Google girişi hazır değil. Vercel Environment Variables içine Firebase bilgilerini eklemelisin.',
+        message: 'Google girişi şu an kullanılamıyor. Hesapsız denemeye devam edebilirsin.',
       };
     }
 
     const result = await signInWithGoogle();
     if (!result.ok) return result;
-    await prepareCases();
+    await prepareCases(false);
 
     const profile = result.profile;
+    if (profile.googleUid !== getBank()?.uid) return { ok:false, message:"Google hesabını doğrulayıp yeniden dene." };
     const normalizedEmail = normalizeEmail(profile.email);
     const users = loadUsers();
-    const existingIndex = users.findIndex((item) => normalizeEmail(item.email) === normalizedEmail);
+    const existingIndex = users.findIndex(item => item.provider === "google" && item.googleUid === profile.googleUid);
     const baseUser = existingIndex >= 0 ? sanitizeUser(users[existingIndex]) : null;
 
     const googleUser = sanitizeUser({
       ...(baseUser ?? {}),
-      id: baseUser?.id ?? buildUserId(normalizedEmail),
+      id: baseUser?.id ?? 'google-' + profile.googleUid,
       name: profile.name || baseUser?.name || normalizedEmail.split('@')[0],
       email: normalizedEmail,
       provider: 'google',
+      isDemo: false,
       googleUid: profile.googleUid,
       photoURL: profile.photoURL,
       createdAt: baseUser?.createdAt ?? Date.now(),
@@ -863,11 +838,16 @@ function App() {
       examHistory: baseUser?.examHistory ?? [],
       wrongAnswers: baseUser?.wrongAnswers ?? [],
     });
-
+    delete googleUser.passwordHash;
+    delete googleUser.password;
     const nextUsers = existingIndex >= 0 ? [...users] : [...users, googleUser];
     if (existingIndex >= 0) nextUsers[existingIndex] = googleUser;
     saveUsers(nextUsers);
     activateUserSession(googleUser);
+    setSearchOpen(false);
+    setToolsTab(null);
+    window.scrollTo(0, 0);
+    setShowPlus(false);
     return { ok: true, message: 'Google ile giriş başarılı.' };
   };
 
@@ -941,10 +921,14 @@ function App() {
   };
 
   const handleLogout = () => {
+    clearMembership().catch(() => {});
+    cases = [];
+    getCaseById = () => null;
     setLeaveExam(false);
     localBackend.remove(CURRENT_USER_STORAGE_KEY);
     localBackend.remove(ACTIVE_EXAM_STORAGE_KEY);
     setCurrentUser(null);
+    setShowPlus(false);
     setExitHint(false);
     setSavedCaseIds([]);
     setSidePage(null);
@@ -964,13 +948,6 @@ function App() {
   };
 
   const handleSaveProfile = ({ name, profile }) => persistCurrentUser({ name, profile: normalizeProfile(profile) });
-
-  const handleChangePassword = async ({ current, next }) => {
-    if (String(next).length < 8) return { ok: false, message: 'Yeni şifre en az 8 karakter olmalı.' };
-    if (!(await verifyPassword(current, currentUser.passwordHash))) return { ok: false, message: 'Şimdiki şifre hatalı.' };
-    persistCurrentUser({ passwordHash: await hashPassword(next) });
-    return { ok: true, message: 'Şifren değişti.' };
-  };
 
   const applyStudyData = (data) => {
     setSessionStats({ ...defaultStats, ...(data.stats || {}) });
@@ -1221,10 +1198,10 @@ function App() {
   }, [examHistory, sessionStats]);
 
   const visibleWrongAnswers = useMemo(() => (
-    isDemoUser
+    !isPlus
       ? wrongAnswers.filter((entry) => isLegacyGeneratedWrongAnswerEntry(entry) || accessibleCaseIds.has(entry.caseId))
       : wrongAnswers
-  ), [wrongAnswers, isDemoUser, accessibleCaseIds]);
+  ), [wrongAnswers, isPlus, accessibleCaseIds]);
 
   // clockTick yalnız sınavda ilerler; tekrar listesi ilerleme değişince yeniden hesaplanır.
   const dueIds = useMemo(() => new Set(dueCaseIds(progress).filter((caseId) => accessibleCaseIds.has(caseId))), [progress, accessibleCaseIds, toolsTab, examBuilderOpen]);
@@ -1274,7 +1251,7 @@ function App() {
     setTusPracticeState(defaultTusPracticeState);
     closePearlStudy();
     setWrongAnswersPageOpen(false);
-    if (isDemoUser && !visibleBranches.some((branch) => branch.id === branchId)) return;
+    if (!isPlus && !visibleBranches.some((branch) => branch.id === branchId)) return;
     const rawBranchPool = accessibleCaseIndex.byBranchId.get(branchId) ?? [];
     const branchPool = sortCasesBySolvedStatus(rawBranchPool, solvedCaseIdSet);
     if (!branchPool.length) return;
@@ -1329,7 +1306,7 @@ function App() {
 
   // Aşamalı vakanın sonraki soruları: günlük hedefe sayılır, yanlış yanıt vakayı tekrar planına alır.
   const caseDrawerRef = useRef(null);
-  const startAdaptiveExam = () => startBlockExam(buildAdaptiveExam({ cases: accessibleCases, branches: visibleBranches, progress, dueIds, wrongIds: wrongCaseIds, solvedIds: solvedCaseIdSet, count: 10 }), 'Bana göre sınav', { count: 10, secondsPerQuestion: 90, instantFeedback: prefs.examInstant ?? false });
+  const startAdaptiveExam = () => !isPlus ? needPlus() : startBlockExam(buildAdaptiveExam({ cases: accessibleCases, branches: visibleBranches, progress, dueIds, wrongIds: wrongCaseIds, solvedIds: solvedCaseIdSet, count: 10 }), 'Bana göre sınav', { count: 10, secondsPerQuestion: 90, instantFeedback: prefs.examInstant ?? false });
   const handleStepAnswer = useCallback(({ clinicalCase, isCorrect }) => {
     setProgress((current) => recordAnswer(current, { caseId: clinicalCase.id, branchId: clinicalCase.branchId, isCorrect }));
   }, []);
@@ -1402,6 +1379,7 @@ function App() {
 
 
   const handleStartTusGeneratorModule = useCallback(() => {
+    if (!isPlus) { needPlus(); return; }
     setProductMode('tus');
     setExamBuilderOpen(false);
     clearTusQuestionTimer();
@@ -1558,6 +1536,7 @@ function App() {
 
   const openExamBuilder = () => {
     if (isDemoUser) { handleDemoStart(false); return; }
+    if (!isPlus) { needPlus(); return; }
     if (examState?.active) return;
     clearTusQuestionTimer();
     setProductMode('tus');
@@ -1725,12 +1704,13 @@ function App() {
   const startReview = () => startBlockExam(accessibleCases.filter((item) => dueIds.has(item.id)), 'Bugünün tekrarı', { count: 20, secondsPerQuestion: 120, instantFeedback: true });
   const navItems = [
     { id: 'home', label: 'Ana sayfa', icon: 'Home', onClick: leaveTo(resetExamToHome) },
-    { id: 'exam', label: 'Sınav', icon: 'Stopwatch', onClick: leaveTo(openExamBuilder) },
+    ...(!isDemoUser && !isPlus ? [{ id: "plus", label: "KlinikIQ Plus", icon: "Sparkles", extra: true, onClick: needPlus }] : []),
+    { id: 'exam', label: isDemoUser ? '20 vaka' : isPlus ? 'Sınav' : 'Sınav · Plus', icon: 'Stopwatch', onClick: leaveTo(openExamBuilder) },
     { id: 'review', label: 'Tekrar', icon: 'RotateCcw', badge: dueCount, onClick: leaveTo(openReview) },
     { id: 'cards', label: 'Kartlar', icon: 'LayeredCards', onClick: leaveTo(() => openPearlStudy({ filter: 'all', branchFilter: 'all' })) },
     { id: 'tools', label: 'Araçlar', icon: 'Calculator', extra: true, onClick: () => openSidePage('tools') },
-    { id: 'generate', label: 'Soru üret', icon: 'Lightbulb', extra: true, onClick: leaveTo(handleStartTusGeneratorModule) },
-    { id: 'komite', label: 'Komite', icon: 'BookOpen', extra: true, onClick: leaveTo(() => switchProductMode('komite')) },
+    { id: 'generate', label: isPlus ? 'Soru üret' : 'Soru üret · Plus', icon: 'Lightbulb', extra: true, onClick: isPlus ? leaveTo(handleStartTusGeneratorModule) : needPlus },
+    { id: 'komite', label: isPlus ? 'Komite' : 'Komite · Plus', icon: 'BookOpen', extra: true, onClick: isPlus ? leaveTo(() => switchProductMode('komite')) : needPlus },
   ];
   const openProfile = (tab = 'profile') => openSidePage('profile', tab);
   const examDays = daysUntil(currentUser?.profile?.examDate);
@@ -1782,12 +1762,13 @@ function App() {
   useStudyNavigation({
     user: currentUser?.id, tab: activeTab, selectedBranchId, selectedCaseId, sidePage, productMode,
     wrongAnswersPageOpen, pearlStudyState, tusPracticeState, examBuilderOpen, examState,
-    searchOpen, toolsTab, branchDifficultyFilter, urgentOnly, caseDrawerRef, onHome: resetExamToHome,
+    showPlus, searchOpen, toolsTab, branchDifficultyFilter, urgentOnly, caseDrawerRef, onHome: resetExamToHome,
     leaveExam,
     onExitHint: () => setExitHint(true),
     onCancelLeave: () => setLeaveExam(false),
     onLeaveExam: () => setLeaveExam(true),
     restore: (route) => {
+      setShowPlus(route.showPlus);
       setSearchOpen(route.searchOpen);
       setToolsTab(route.toolsTab);
       setSidePage(route.sidePage);
@@ -1809,8 +1790,6 @@ function App() {
     return (
       <main className="app-shell" data-theme={theme}>
         <AuthPanel
-          onLogin={async (...args) => { await prepareCases(); return handleLogin(...args); }}
-          onRegister={async (...args) => { await prepareCases(); return handleRegister(...args); }}
           onGoogleLogin={handleGoogleLogin}
           onDemoStart={async (choice) => { await prepareCases(); return handleDemoStart(choice); }}
           demoCaseCount={DEMO_CASE_IDS.length}
@@ -1840,6 +1819,9 @@ function App() {
       )}
       <div className="stage">
       {exitHint && <div className="exit-hint" role="status">Çıkmak için tekrar geri bas.</div>}
+      {showPlus && !examState?.active && (
+        <PlusOffer totals={bank.totals} source={showPlus} login={isDemoUser ? handleGoogleLogin : undefined} onClose={() => setShowPlus(false)} />
+      )}
       <ErrorBoundary resetKey={`${activeTab}-${sidePage?.name}-${selectedCaseId}-${examState?.currentIndex}`}>
 
       {sidePage?.name === 'tools' ? (
@@ -1848,6 +1830,7 @@ function App() {
         </Suspense>
       ) : sidePage?.name === 'profile' ? (
         <Suspense fallback={null}>
+          {offer("profile")}
           <ProfileScreen
             key={sidePage.tab}
             initialTab={sidePage.tab}
@@ -1861,7 +1844,6 @@ function App() {
             onSave={handleSaveProfile}
             onPrefs={updatePrefs}
             onOpenExam={(exam) => { setSidePage(null); setExamState({ active: false, result: exam }); scrollToTopSmart(); }}
-            onChangePassword={handleChangePassword}
             onExport={handleExportBackup}
             onImport={handleImportBackup}
             onReset={handleResetProgress}
@@ -1893,8 +1875,8 @@ function App() {
         </Suspense>
       ) : pearlStudyState.active ? (
         <Suspense fallback={<RouteFallback />}>
-          <TusPearlStudyScreen onDemoHome={resetExamToHome} demo={isDemoUser}
-            initialFilter={isDemoUser && pearlStudyState.filter === 'all' ? 'featured' : pearlStudyState.filter}
+          <TusPearlStudyScreen systemCards={bank.cards} membership={offer("cards")} key={tier} onDemoHome={resetExamToHome} demo={isDemoUser}
+            initialFilter={pearlStudyState.filter}
             initialBranchFilter={pearlStudyState.branchFilter}
           />
         </Suspense>
@@ -1921,12 +1903,16 @@ function App() {
         </Suspense>
       ) : examState?.result ? (
         <Suspense fallback={null}>
-          {isDemoUser && <div className="demo-strip"><button type="button" className="btn primary" onClick={() => openPearlStudy({ filter: 'featured' })}>50 hap kartı çalış</button><button className="btn" onClick={handleLogout}>Girişe dön</button></div>}
-          <ExamResults
+          {isDemoUser && <div className="demo-strip"><button className="btn" onClick={() => openPearlStudy({ filter: "featured" })}>50 hap kartı çalış</button><button className="link" onClick={handleLogout}>Girişe dön</button></div>}
+          <ExamResults membership={offer("results")} member={tier === "member"}
             result={examState.result}
             demo={isDemoUser}
-            onRestart={isDemoUser ? () => handleDemoStart(false) : openExamBuilder}
-          onOpenCase={openWrongCase}
+            onRestart={isDemoUser ? () => handleDemoStart(false) : isPlus ? openExamBuilder : () => {
+              const { review, title } = examState.result;
+              if (!review.some(item => accessibleCaseIds.has(item.caseId))) { resetExamToHome(); return; }
+              startBlockExam(review.map(item => getCaseById(item.caseId)).filter(Boolean), title, { count: review.length, instantFeedback: true });
+            }}
+            onOpenCase={openWrongCase}
             onHome={resetExamToHome}
           />
         </Suspense>
@@ -2035,15 +2021,9 @@ function App() {
         </section>
       ) : (
         <>
-          {isDemoUser ? (
-            <section className="demo-strip">
-              <p><strong>Ücretsiz çalışma turu</strong><br />20 vaka · 50 hap kart</p>
-              <button className="btn primary" onClick={() => handleDemoStart(false)}>20 vakayı çöz</button>
-              <button className="btn" onClick={() => openPearlStudy({ filter: 'featured' })}>50 hap kartı çalış</button>
-              <button className="link" onClick={handleLogout}>Girişe dön</button>
-            </section>
-          ) : null}
-          <HomeCommandCenter
+          {isDemoUser && <div className="free-moves"><button className="btn" onClick={() => handleDemoStart(false)}>20 vakayı çöz</button><button className="btn" onClick={() => openPearlStudy({filter:"featured"})}>50 hap kartı çalış</button><button className="link" onClick={handleLogout}>Girişe dön</button></div>}
+          {offer("home", true)}
+          <HomeCommandCenter isPlus={isPlus} demo={isDemoUser}
             name={isDemoUser ? '' : currentUser.name}
             progress={progress}
             goal={prefs.dailyGoal}
@@ -2058,7 +2038,9 @@ function App() {
             onOpenReview={openReview}
             onOpenCase={openWrongCase}
             onOpenExam={openExamBuilder}
-            onStartAdaptive={startAdaptiveExam}
+            onStartAdaptive={isDemoUser
+              ? () => startBlockExam(accessibleCases, '10 vakalık deneme', { count: 10, instantFeedback: true })
+              : startAdaptiveExam}
             onSelectBranch={handleSelectBranch}
             onPreloadBranch={loadCasePlayer}
           />
